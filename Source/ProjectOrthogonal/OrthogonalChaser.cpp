@@ -19,6 +19,12 @@ namespace
 }
 
 AOrthogonalChaser::AOrthogonalChaser()
+	: AOrthogonalChaser(false)
+{
+}
+
+AOrthogonalChaser::AOrthogonalChaser(bool bRanged)
+	: bRangedEnemy(bRanged)
 {
 	PrimaryActorTick.bCanEverTick = true;
 	AbilitySystem = CreateDefaultSubobject<UOrthogonalAbilitySystemComponent>(TEXT("AbilitySystem"));
@@ -33,13 +39,18 @@ AOrthogonalChaser::AOrthogonalChaser()
 	Hurtbox->SetupAttachment(Body);
 	Hurtbox->SetRelativeLocation(FVector(0, 0, 51));
 	Hurtbox->InitBoxExtent(FVector(56, 50, 10));
-	WarningRing = CreateDefaultSubobject<UOrthogonalGroundRing>(TEXT("WarningRing"));
-	WarningRing->SetupAttachment(Body);
-	WarningRing->SetRelativeLocation(FVector(0, 0, -94));
+	if (!bRanged)
+	{
+		WarningRing = CreateDefaultSubobject<UOrthogonalGroundRing>(TEXT("WarningRing"));
+		WarningRing->SetupAttachment(Body);
+		WarningRing->SetRelativeLocation(FVector(0, 0, -94));
+	}
 
 	VisualRoot = CreateDefaultSubobject<USceneComponent>(TEXT("VisualRoot"));
 	VisualRoot->SetupAttachment(Body);
-	Eye = FOrthogonalChaserVisual::Build(*this, VisualRoot);
+	Eye = bRanged ? FOrthogonalChaserVisual::BuildRanger(*this, VisualRoot)
+		: FOrthogonalChaserVisual::Build(*this, VisualRoot);
+	BaseEyeScale = Eye->GetRelativeScale3D();
 	EyeMaterial = Eye->GetMaterial(0);
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> White(TEXT("/Game/Prototype/Materials/M_Core"));
 	FlashMaterial = White.Object;
@@ -54,7 +65,7 @@ void AOrthogonalChaser::Configure(UOrthogonalChaserData* InData, int32 SpawnInde
 {
 	Data = InData;
 	PreferredSide = SpawnIndex % 2 == 0 ? 1.f : -1.f;
-	RecoveryDelay = .04f * (SpawnIndex % 4);
+	RecoveryDelay = bRangedEnemy ? .32f * (SpawnIndex % 3) : .04f * (SpawnIndex % 4);
 }
 
 void AOrthogonalChaser::BeginPlay()
@@ -65,9 +76,13 @@ void AOrthogonalChaser::BeginPlay()
 		Data = GetDefault<UOrthogonalChaserData>();
 	}
 	AbilitySystem->InitializeCombatant(Data->StartingHealth, Data->AttackPower);
-	WarningRing->Configure(Data->StrikeRadius, false);
-	AbilitySystem->OnDamageReceived.AddWeakLambda(this, [this](const FOrthogonalHit&)
+	if (WarningRing)
 	{
+		WarningRing->Configure(Data->StrikeRadius, false);
+	}
+	AbilitySystem->OnDamageReceived.AddWeakLambda(this, [this](const FOrthogonalHit& Hit)
+	{
+		Knockback.Start(Hit);
 		Eye->SetMaterial(0, FlashMaterial);
 		FlashUntil = GetWorld()->GetTimeSeconds() + .075;
 	});
@@ -94,6 +109,7 @@ void AOrthogonalChaser::SetTarget(AOrthogonalCharacter* Player)
 	}
 	Target = Player;
 	Phase = EPhase::Pursue;
+	HideWarning();
 	if (Player)
 	{
 		// Grant the escape immediately, including for chasers that already ticked this frame.
@@ -141,7 +157,7 @@ AOrthogonalChaser::FCrowd AOrthogonalChaser::ReadCrowd(const FVector& Direction,
 		{
 			continue;
 		}
-		if (bInRange && Other->Target == Target && Other->IsWindingUp())
+		if (bInRange && !Other->bRangedEnemy && Other->Target == Target && Other->IsWindingUp())
 		{
 			// Leave at least half a warning between starts. Never shorten the warning itself.
 			++Warnings;
@@ -190,7 +206,10 @@ void AOrthogonalChaser::Strike()
 	const FVector Normal = -Offset.GetSafeNormal2D();
 	const FVector Point = Player->GetActorLocation() + Normal * Player->GetCapsuleComponent()->GetScaledCapsuleRadius();
 	const FHitResult Hit(Player, Player->GetCapsuleComponent(), Point, Normal);
-	Player->GetCombat()->ReceiveHit(AbilitySystem->CaptureAttack(*this), Hit);
+	FOrthogonalAttack Attack = AbilitySystem->CaptureAttack(*this);
+	Attack.Direction = -Normal;
+	Attack.KnockbackDistance = 36.f;
+	Player->GetCombat()->ReceiveHit(Attack, Hit);
 }
 
 void AOrthogonalChaser::MoveAlongFloor(const FVector& Delta)
@@ -230,11 +249,16 @@ void AOrthogonalChaser::Tick(float DeltaSeconds)
 	AOrthogonalCharacter* Player = Target.Get();
 	if (!Player || Player->GetCombat()->IsDead())
 	{
-		Phase = EPhase::Pursue;
+		if (Phase != EPhase::Pursue)
+		{
+			Phase = EPhase::Pursue;
+			HideWarning();
+		}
 		SetPassThrough(false);
 		return;
 	}
 
+	const float RecoilSeconds = Knockback.Advance(*this, DeltaSeconds);
 	const FVector Offset = Player->GetActorLocation() - GetActorLocation();
 	const float Distance = Offset.Size2D();
 	const FVector Direction = Offset.GetSafeNormal2D(UE_DOUBLE_SMALL_NUMBER, GetActorForwardVector());
@@ -251,6 +275,7 @@ void AOrthogonalChaser::Tick(float DeltaSeconds)
 	if (Phase == EPhase::Windup)
 	{
 		TimeLeft -= DeltaSeconds;
+		UpdateAim();
 		if (TimeLeft <= 0.f)
 		{
 			Phase = EPhase::Recover;
@@ -262,15 +287,20 @@ void AOrthogonalChaser::Tick(float DeltaSeconds)
 
 	const float Pressure = FVector::DotProduct(Player->GetLastMovementInputVector(), -Direction);
 	const bool bPushed = !bPassingThrough && Distance < Separation + 4.f && Pressure > 0.f;
-	const bool bInRange = Distance <= Data->StrikeRadius * .78f;
+	const bool bInRange = !bRangedEnemy && Distance <= Data->StrikeRadius * .78f;
 	const FCrowd Crowd = (Phase == EPhase::Pursue || bPushed) ? ReadCrowd(Direction, bInRange) : FCrowd{};
-	const float Step = Data->MoveSpeed * DeltaSeconds;
+	// Full-speed pursuit would cancel the knockback before the flash ends.
+	const float Step = Data->MoveSpeed * (DeltaSeconds - .5f * RecoilSeconds);
 	if (bPushed)
 	{
 		MoveAlongFloor(-Direction * (Pressure * Step / Crowd.PushResistance));
 	}
 	if (Phase == EPhase::Recover)
 	{
+		if (!bPushed && !bSeparating)
+		{
+			Reposition(Direction, Distance, Step);
+		}
 		TimeLeft -= DeltaSeconds;
 		if (TimeLeft <= 0.f)
 		{
@@ -280,32 +310,45 @@ void AOrthogonalChaser::Tick(float DeltaSeconds)
 	}
 
 	SetActorRotation(Direction.Rotation());
-	const bool bCanAdvance = !bPushed && !bSeparating;
+	Engage(Direction, Distance, Crowd, bPushed || bSeparating ? 0.f : Step);
+}
+
+void AOrthogonalChaser::StartWindup()
+{
+	Phase = EPhase::Windup;
+	TimeLeft = Data->WindupTime;
+}
+
+void AOrthogonalChaser::Engage(const FVector& Direction, float Distance, const FCrowd& Crowd, float Step)
+{
 	const FVector Side = FVector(-Direction.Y, Direction.X, 0.) * Crowd.SideStep;
-	if (bInRange && CanReachPlayer())
+	if (Distance <= Data->StrikeRadius * .78f && CanReachPlayer())
 	{
 		if (Crowd.bCanWindUp)
 		{
-			Phase = EPhase::Windup;
-			TimeLeft = Data->WindupTime;
+			StartWindup();
 			WarningRing->ShowStrike(0.f, 0.f);
 		}
-		else if (bCanAdvance && !Side.IsNearlyZero())
+		else if (Step > 0.f && !Side.IsNearlyZero())
 		{
 			MoveAlongFloor(Side * (.5f * Step));
 		}
 	}
-	else if (bCanAdvance)
+	else if (Step > 0.f)
 	{
 		MoveAlongFloor((Direction + Side).GetSafeNormal() * FMath::Min(Distance, Step));
 	}
+}
+
+void AOrthogonalChaser::HideWarning()
+{
+	WarningRing->SetVisibility(false);
 }
 
 void AOrthogonalChaser::OnDefeated()
 {
 	SetTarget(nullptr);
 	SetActorEnableCollision(false);
-	WarningRing->SetVisibility(false);
 	SetLifeSpan(DefeatDuration);
 }
 
@@ -324,14 +367,17 @@ void AOrthogonalChaser::UpdateVisuals()
 	}
 	const float Charge = IsWindingUp() ? 1.f - TimeLeft / Data->WindupTime : 0.f;
 	const float Flash = Phase == EPhase::Recover ? FMath::Max(0.f, 1.f - (Data->RecoveryTime + RecoveryDelay - TimeLeft) / .16f) : 0.f;
-	if (IsWindingUp() || Flash > 0.f)
+	if (WarningRing)
 	{
-		WarningRing->ShowStrike(Charge, Flash);
-	}
-	else
-	{
-		WarningRing->SetVisibility(false);
+		if (IsWindingUp() || Flash > 0.f)
+		{
+			WarningRing->ShowStrike(Charge, Flash);
+		}
+		else
+		{
+			HideWarning();
+		}
 	}
 	VisualRoot->SetRelativeLocation(FVector(0, 0, 51 + 3 * FMath::Sin(Now * 5.) + 7 * Charge));
-	Eye->SetRelativeScale3D(FVector(.36, .38, .21) * (1.f + .4f * Charge));
+	Eye->SetRelativeScale3D(BaseEyeScale * (1.f + .4f * Charge));
 }

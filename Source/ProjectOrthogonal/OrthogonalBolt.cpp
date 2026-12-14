@@ -33,6 +33,10 @@ AOrthogonalBolt::AOrthogonalBolt()
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> Sphere(TEXT("/Engine/BasicShapes/Sphere"));
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Arc(TEXT("/Game/Prototype/Materials/M_Arc"));
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Bright(TEXT("/Game/Prototype/Materials/M_Core"));
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Gold(TEXT("/Game/Prototype/Materials/M_RangerGold"));
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Red(TEXT("/Game/Prototype/Materials/M_ChaserRed"));
+	HostileCore = Gold.Object;
+	HostileTrail = Red.Object;
 	Core = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Core"));
 	Tail = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Trail"));
 	for (UStaticMeshComponent* Part : { Core.Get(), Tail.Get() })
@@ -52,9 +56,57 @@ AOrthogonalBolt::AOrthogonalBolt()
 	SparkSound = Spark.Object;
 }
 
+bool AOrthogonalBolt::IsHostile() const
+{
+	return Collider->SourceRole == EOrthogonalHurtboxRole::Enemy;
+}
+
+void AOrthogonalBolt::LaunchHostile(const FOrthogonalAttack& InAttack, const FVector& Destination, float Speed, float Range)
+{
+	if (Speed <= 0.f || Range <= 0.f)
+	{
+		Destroy();
+		return;
+	}
+	Collider->SourceRole = EOrthogonalHurtboxRole::Enemy;
+	Collider->RemainingRange = Range;
+	Collider->SetSphereRadius(HostileRadius, false);
+	Movement->InitialSpeed = Speed;
+	Movement->MaxSpeed = Speed;
+	Movement->Velocity = GetActorForwardVector() * Speed;
+	Movement->UpdateComponentVelocity();
+
+	// A short, broad red trail frames the raised gold core at every heading.
+	Core->SetMaterial(0, HostileCore);
+	Core->SetRelativeLocation(FVector(0, 0, 7));
+	Core->SetRelativeScale3D(FVector(.21));
+	Tail->SetMaterial(0, HostileTrail);
+	Tail->SetRelativeLocation(FVector(-7, 0, 0));
+	Tail->SetRelativeScale3D(FVector(.51, .34, .21));
+	Launch(InAttack, Destination);
+
+	// The first sweep already spent part of the range and may even have stopped the bolt.
+	if (IsValid(this) && Collider->IsQueryCollisionEnabled())
+	{
+		if (Collider->RemainingRange > 0.)
+		{
+			SetLifeSpan(Collider->RemainingRange / Speed);
+		}
+		else
+		{
+			Destroy();
+		}
+	}
+}
+
 void AOrthogonalBolt::Launch(const FOrthogonalAttack& InAttack, const FVector& Destination)
 {
 	Attack = InAttack;
+	Attack.Direction = Movement->Velocity.GetSafeNormal2D();
+	if (!IsHostile())
+	{
+		Attack.KnockbackDistance = 24.f;
+	}
 	// Sweep from inside the capsule so a wall between the player and the hands still blocks the shot.
 	Collider->IgnoreActorWhenMoving(GetOwner(), true);
 	FHitResult Hit;
@@ -67,8 +119,21 @@ void AOrthogonalBolt::Launch(const FOrthogonalAttack& InAttack, const FVector& D
 
 void AOrthogonalBolt::Impact(const FHitResult& Hit)
 {
+	if (!IsValid(this) || IsActorBeingDestroyed() || !Collider->IsQueryCollisionEnabled())
+	{
+		return;
+	}
 	Collider->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	if (Cast<UOrthogonalHurtboxComponent>(Hit.GetComponent()))
+	Tail->SetVisibility(false);
+	// The swept sphere stops one radius short. Center the flash on the surface even at a grazing angle.
+	Core->SetWorldLocationAndRotation(Hit.ImpactPoint, Hit.ImpactNormal.Rotation());
+	Core->SetRelativeScale3D(FVector(.1f, .51f, .51f));
+	UGameplayStatics::PlaySound2D(this, SparkSound, .16f, FMath::FRandRange(.94f, 1.06f));
+	SetLifeSpan(.055f);
+
+	// A lethal hit may synchronously clear the room's projectiles. Dispatch last.
+	const auto* Hurtbox = Cast<UOrthogonalHurtboxComponent>(Hit.GetComponent());
+	if (Hurtbox && (!IsHostile() || Hurtbox->GetRole() == EOrthogonalHurtboxRole::Player))
 	{
 		if (auto* Target = Cast<UOrthogonalAbilitySystemComponent>(
 			UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(Hit.GetActor())))
@@ -76,10 +141,4 @@ void AOrthogonalBolt::Impact(const FHitResult& Hit)
 			Target->ReceiveHit(Attack, Hit);
 		}
 	}
-	Tail->SetVisibility(false);
-	// The swept sphere stops one radius short. Center the flash on the surface even at a grazing angle.
-	Core->SetWorldLocationAndRotation(Hit.ImpactPoint, Hit.ImpactNormal.Rotation());
-	Core->SetRelativeScale3D(FVector(.1f, .51f, .51f));
-	UGameplayStatics::PlaySound2D(this, SparkSound, .16f, FMath::FRandRange(.94f, 1.06f));
-	SetLifeSpan(.055f);
 }

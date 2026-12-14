@@ -3,6 +3,7 @@
 #include "OrthogonalBolt.h"
 #include "OrthogonalAbilitySystemComponent.h"
 #include "OrthogonalGroundRing.h"
+#include "OrthogonalHitDetection.h"
 #include "Animation/AnimInstance.h"
 #include "Camera/CameraTypes.h"
 #include "Components/CapsuleComponent.h"
@@ -30,6 +31,11 @@ AOrthogonalCharacter::AOrthogonalCharacter()
 	AbilitySystem = CreateDefaultSubobject<UOrthogonalAbilitySystemComponent>(TEXT("AbilitySystem"));
 	bUseControllerRotationYaw = false;
 	GetCapsuleComponent()->InitCapsuleSize(40.f, 96.f);
+	auto* Hurtbox = CreateDefaultSubobject<UOrthogonalHurtboxComponent>(TEXT("Hurtbox"));
+	Hurtbox->SetupAttachment(RootComponent);
+	Hurtbox->SetRole(EOrthogonalHurtboxRole::Player);
+	Hurtbox->SetRelativeLocation(FVector(0, 0, 49));
+	Hurtbox->InitBoxExtent(FVector(38, 30, 10));
 	ProtectionRing = CreateDefaultSubobject<UOrthogonalGroundRing>(TEXT("ProtectionRing"));
 	ProtectionRing->SetupAttachment(RootComponent);
 	ProtectionRing->SetRelativeLocation(FVector(0, 0, -96));
@@ -60,6 +66,10 @@ AOrthogonalCharacter::AOrthogonalCharacter()
 	BoltClass = AOrthogonalBolt::StaticClass();
 
 	static ConstructorHelpers::FObjectFinder<USoundBase> Pulse(TEXT("/Game/Prototype/Audio/S_Pulse"));
+	static ConstructorHelpers::FObjectFinder<USoundBase> Impact(TEXT("/Game/Prototype/Audio/S_PlayerImpact"));
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Flash(TEXT("/Game/Prototype/Materials/M_HitFlash"));
+	ImpactSound = Impact.Object;
+	HitFlash = Flash.Object;
 	static ConstructorHelpers::FObjectFinder<UInputMappingContext> Mapping(TEXT("/Game/Input/IMC_Player"));
 	static ConstructorHelpers::FObjectFinder<UInputAction> MoveKey(TEXT("/Game/Input/IA_Move"));
 	static ConstructorHelpers::FObjectFinder<UInputAction> FireKey(TEXT("/Game/Input/IA_Fire"));
@@ -81,6 +91,7 @@ void AOrthogonalCharacter::BeginPlay()
 	Super::BeginPlay();
 	AbilitySystem->InitializeCombatant(100.f, BaseAttackPower, HitProtectionSeconds);
 	ProtectionRing->Configure(52.f, true);
+	AbilitySystem->OnDamageReceived.AddUObject(this, &AOrthogonalCharacter::ReactToDamage);
 	AbilitySystem->OnDeath.AddWeakLambda(this, [this](const FOrthogonalHit&) { HandleDeath(); });
 }
 
@@ -151,6 +162,14 @@ void AOrthogonalCharacter::SetFiring(const FInputActionValue& Value)
 	bFiring = !AbilitySystem->IsDead() && Value.Get<bool>();
 }
 
+void AOrthogonalCharacter::ReactToDamage(const FOrthogonalHit& Hit)
+{
+	Knockback.Start(Hit);
+	GetMesh()->SetOverlayMaterial(HitFlash);
+	FlashUntil = GetWorld()->GetTimeSeconds() + .1;
+	UGameplayStatics::PlaySound2D(this, ImpactSound, .6f);
+}
+
 void AOrthogonalCharacter::HandleDeath()
 {
 	bFiring = false;
@@ -205,10 +224,16 @@ void AOrthogonalCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	ProtectionRing->SetVisibility(AbilitySystem->IsProtected());
+	if (FlashUntil > 0. && GetWorld()->GetTimeSeconds() >= FlashUntil)
+	{
+		GetMesh()->SetOverlayMaterial(nullptr);
+		FlashUntil = 0.;
+	}
 	if (AbilitySystem->IsDead())
 	{
 		return;
 	}
+	Knockback.Advance(*this, DeltaSeconds);
 	if (auto* Player = Cast<APlayerController>(GetController()))
 	{
 		AimAtCursor(*Player);

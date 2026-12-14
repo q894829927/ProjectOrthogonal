@@ -4,6 +4,7 @@
 #include "AbilitySystemInterface.h"
 #include "Engine/OverlapResult.h"
 #include "GameFramework/Actor.h"
+#include "OrthogonalKnockback.h"
 #include "OrthogonalChaser.generated.h"
 
 class AOrthogonalCharacter;
@@ -29,10 +30,10 @@ public:
 	bool IsWindingUp() const { return Phase == EPhase::Windup; }
 
 protected:
+	explicit AOrthogonalChaser(bool bRanged);
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
-private:
 	enum class EPhase : uint8 { Pursue, Windup, Recover };
 
 	struct FCrowd
@@ -42,10 +43,27 @@ private:
 		bool bCanWindUp = true;
 	};
 
+	virtual void Engage(const FVector& Direction, float Distance, const FCrowd& Crowd, float Step);
+	virtual void Reposition(const FVector& Direction, float Distance, float Step) {}
+	virtual void UpdateAim() {}
+	virtual void Strike();
+	virtual void HideWarning();
+	void StartWindup();
+	void MoveAlongFloor(const FVector& Delta);
+
+	UPROPERTY(Transient)
+	TObjectPtr<const UOrthogonalChaserData> Data;
+
+	TWeakObjectPtr<AOrthogonalCharacter> Target;
+	float PreferredSide = 1.f;
+	float TimeLeft = 0.f;
+	float RecoveryDelay = 0.f;
+	EPhase Phase = EPhase::Pursue;
+	const bool bRangedEnemy = false;
+
+private:
 	FCrowd ReadCrowd(const FVector& Direction, bool bInRange);
 	bool CanReachPlayer() const;
-	void Strike();
-	void MoveAlongFloor(const FVector& Delta);
 	void SetPassThrough(bool bEnabled);
 	void OnDefeated();
 	void UpdateVisuals();
@@ -71,16 +89,10 @@ private:
 	UPROPERTY()
 	TObjectPtr<UMaterialInterface> FlashMaterial;
 
-	UPROPERTY(Transient)
-	TObjectPtr<const UOrthogonalChaserData> Data;
-
-	TWeakObjectPtr<AOrthogonalCharacter> Target;
 	FDelegateHandle TargetDamageHandle;
 	TArray<FOverlapResult> Neighbors;
-	float PreferredSide = 1.f;
-	float RecoveryDelay = 0.f;
-	EPhase Phase = EPhase::Pursue;
-	float TimeLeft = 0.f;
+	FOrthogonalKnockback Knockback;
+	FVector BaseEyeScale;
 	double FlashUntil = 0.;
 	bool bPassingThrough = false;
 };

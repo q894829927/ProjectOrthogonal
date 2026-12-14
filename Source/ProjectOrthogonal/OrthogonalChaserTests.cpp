@@ -16,7 +16,7 @@ IMPLEMENT_COMPLEX_AUTOMATION_TEST(FOrthogonalChaserTest, "ProjectOrthogonal.Comb
 void FOrthogonalChaserTest::GetTests(TArray<FString>& Names, TArray<FString>& Commands) const
 {
 	Names = { TEXT("ChaseAndDodge"), TEXT("DamageProtection"), TEXT("InterruptByKill"),
-		TEXT("DetourAroundTarget"), TEXT("ProtectionSeparation") };
+		TEXT("DetourAroundTarget"), TEXT("ProtectionSeparation"), TEXT("RecoilWhileChasing") };
 	Commands = Names;
 }
 
@@ -75,7 +75,8 @@ bool FOrthogonalChaserTest::RunTest(const FString& Parameters)
 
 	const bool bDodge = Parameters == TEXT("ChaseAndDodge");
 	const bool bProtection = Parameters == TEXT("DamageProtection");
-	const double Distance = bDodge ? 340. : (bProtection ? 84. : 110.);
+	const bool bRecoil = Parameters == TEXT("RecoilWhileChasing");
+	const double Distance = (bDodge || bRecoil) ? 340. : (bProtection ? 84. : 110.);
 	auto* Enemy = World->SpawnActor<AOrthogonalChaser>(FVector(Distance, 0, 96), FRotator(0, 180, 0));
 	if (!TestNotNull(TEXT("Chaser"), Enemy))
 	{
@@ -85,6 +86,20 @@ bool FOrthogonalChaserTest::RunTest(const FString& Parameters)
 	auto* PlayerASC = CastChecked<UOrthogonalAbilitySystemComponent>(Player->GetAbilitySystemComponent());
 	auto* EnemyASC = CastChecked<UOrthogonalAbilitySystemComponent>(Enemy->GetAbilitySystemComponent());
 	const auto& PlayerStats = PlayerASC->GetStats();
+
+	if (bRecoil)
+	{
+		FActorSpawnParameters Spawn;
+		Spawn.Owner = Player;
+		auto* Bolt = World->SpawnActor<AOrthogonalBolt>(FVector(260, 0, 147), FRotator::ZeroRotator, Spawn);
+		Bolt->Launch(PlayerASC->CaptureAttack(*Bolt), FVector(310, 0, 147));
+		Advance(5);
+		TestEqual(TEXT("Bolt deals damage"), EnemyASC->GetStats().GetHealth(), 45.f);
+		TestTrue(TEXT("Recoil overcomes forward motion"), Enemy->GetActorLocation().X > Distance + 10.);
+		Advance(6);
+		TestTrue(TEXT("Enemy resumes pursuit"), Enemy->GetActorLocation().X < Distance);
+		return true;
+	}
 
 	if (bDodge)
 	{
@@ -118,9 +133,12 @@ bool FOrthogonalChaserTest::RunTest(const FString& Parameters)
 			Advance(1);
 		}
 		TestEqual(TEXT("First strike"), PlayerStats.GetHealth(), 85.f);
+		// Let the initial recoil finish before testing deliberate movement into the enemy.
+		Advance(7);
+		TestTrue(TEXT("Melee knocks the player away"), Player->GetActorLocation().X < -20.);
 		const FVector Inside(Enemy->GetActorLocation().X + 8., 0., 98.15);
 		Player->SetActorLocation(Inside, true);
-		Advance(28);
+		Advance(21);
 		TestTrue(TEXT("Swept across center while protected"), PlayerASC->IsProtected() && Player->GetActorLocation().Equals(Inside, .1));
 		Advance(5);
 		const double Gap = (Player->GetActorLocation() - Enemy->GetActorLocation()).Size2D();

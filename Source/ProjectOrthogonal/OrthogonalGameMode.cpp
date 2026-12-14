@@ -2,6 +2,7 @@
 
 #include "OrthogonalCharacter.h"
 #include "OrthogonalChaser.h"
+#include "OrthogonalRanger.h"
 #include "OrthogonalCombatRoom.h"
 #include "OrthogonalAbilitySystemComponent.h"
 #include "OrthogonalAttributeSet.h"
@@ -58,6 +59,11 @@ void AOrthogonalHUD::ShowDamage(const FOrthogonalHit& Hit)
 {
 	// Keep the world position so the last number outlives the defeated target.
 	const bool bPlayer = Hit.Target.Get() == PlayerOwner->GetPawn();
+	if (bPlayer)
+	{
+		LastThreat = -Hit.Attack.Direction;
+		LastDamageTime = GetWorld()->GetTimeSeconds();
+	}
 	const float Height = Hit.Target->IsA<AOrthogonalTrainingTarget>() ? 170.f : 80.f;
 	DamageNumbers.Add({ Hit.Target->GetActorLocation() + FVector(0, bPlayer ? -75 : 70, Height),
 		GetWorld()->GetTimeSeconds(), FString::FromInt(FMath::RoundToInt(Hit.HealthLost) * (bPlayer ? -1 : 1)), bPlayer });
@@ -89,7 +95,8 @@ void AOrthogonalHUD::DrawCombatFeedback(float Unit)
 		const float Y = Top.Y - 9.f * Unit;
 		DrawRect(Ink, Left - 2 * Unit, Y - 2 * Unit, Width + 4 * Unit, Height + 4 * Unit);
 		DrawRect(FLinearColor(.11f, .15f, .18f), Left, Y, Width, Height);
-		const FLinearColor Fill = bEnemy ? FLinearColor(1.f, .07f, .045f) : FLinearColor(1.f, .48f, .06f);
+		const bool bMelee = bEnemy && !ASC->GetOwner()->IsA<AOrthogonalRanger>();
+		const FLinearColor Fill = bMelee ? FLinearColor(1.f, .07f, .045f) : FLinearColor(1.f, .48f, .06f);
 		DrawRect(Fill, Left, Y, Width * Stats.GetHealth() / Stats.GetMaxHealth(), Height);
 		if (bCrowded)
 		{
@@ -142,6 +149,21 @@ void AOrthogonalHUD::DrawPlayerStatus(float Unit, const UOrthogonalAbilitySystem
 		DrawCentered(TEXT("挑战失败"), Mid - 19 * Unit, 26 * Unit, FLinearColor::White);
 		DrawCentered(TEXT("按 R 重新挑战"), Mid + 28 * Unit, 15 * Unit, Cyan);
 		return;
+	}
+	const float Fade = 1.f - (GetWorld()->GetTimeSeconds() - LastDamageTime) / .38f;
+	if (Fade > 0.f && !LastThreat.IsNearlyZero())
+	{
+		const FVector Origin = Combat.GetOwner()->GetActorLocation();
+		const FVector2D Center(Project(Origin));
+		const FVector2D Toward = (FVector2D(Project(Origin + LastThreat * 100.)) - Center).GetSafeNormal();
+		const FVector2D Tip = Center + Toward * (54.f - 8.f * Fade) * Unit;
+		const FVector2D Across(-Toward.Y, Toward.X);
+		for (float Side : { -1.f, 1.f })
+		{
+			const FVector2D End = Tip + (Across * (Side * 16.f) - Toward * 8.f) * Unit;
+			DrawLine(Tip.X, Tip.Y, End.X, End.Y, FLinearColor(.17f, .01f, .01f, Fade), 7.f * Unit);
+			DrawLine(Tip.X, Tip.Y, End.X, End.Y, FLinearColor(1.f, .16f, .04f, Fade), 4.f * Unit);
+		}
 	}
 	const float X = Unit * 22.f;
 	const float Y = Canvas->SizeY - Unit * 52.f;

@@ -1,10 +1,12 @@
 #include "OrthogonalCombatRoom.h"
 
 #include "OrthogonalAbilitySystemComponent.h"
+#include "OrthogonalBolt.h"
 #include "OrthogonalCharacter.h"
 #include "OrthogonalChaser.h"
 #include "OrthogonalChaserData.h"
 #include "OrthogonalGroundRing.h"
+#include "OrthogonalRanger.h"
 #include "Components/CapsuleComponent.h"
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
@@ -107,6 +109,8 @@ void AOrthogonalCombatRoom::WarnSpawns()
 
 void AOrthogonalCombatRoom::SpawnMarkedEnemies()
 {
+	const int32 Size = WaveSizes[WaveIndex];
+	const int32 Ranged = RangerCounts.IsValidIndex(WaveIndex) ? FMath::Clamp(RangerCounts[WaveIndex], 0, Size) : 0;
 	for (int32 Index = 0; Index < Marked; ++Index)
 	{
 		UOrthogonalGroundRing* Ring = Markers[Index];
@@ -119,13 +123,24 @@ void AOrthogonalCombatRoom::SpawnMarkedEnemies()
 
 		const FRotator Facing = (Target->GetActorLocation() - Position).GetSafeNormal2D().Rotation();
 		const FTransform Transform(Facing, Position);
-		auto* Enemy = GetWorld()->SpawnActorDeferred<AOrthogonalChaser>(AOrthogonalChaser::StaticClass(),
+		// Spread the ranged slots through the formation. Only successful spawns advance it.
+		const int32 Slot = Size - Pending;
+		const bool bRanger = (Slot + 1) * Ranged / Size > Slot * Ranged / Size;
+		UClass* EnemyClass = bRanger ? AOrthogonalRanger::StaticClass() : AOrthogonalChaser::StaticClass();
+		auto* Enemy = GetWorld()->SpawnActorDeferred<AOrthogonalChaser>(EnemyClass,
 			Transform, this, nullptr, ESpawnActorCollisionHandlingMethod::DontSpawnIfColliding);
 		if (!Enemy)
 		{
 			continue;
 		}
-		Enemy->Configure(ChaserData, WaveSizes[WaveIndex] - Pending);
+		if (bRanger)
+		{
+			Enemy->Configure(RangerData, Slot * Ranged / Size);
+		}
+		else
+		{
+			Enemy->Configure(ChaserData, Slot);
+		}
 		Enemy->FinishSpawning(Transform);
 		if (!IsValid(Enemy))
 		{
@@ -174,6 +189,25 @@ void AOrthogonalCombatRoom::Tick(float DeltaSeconds)
 	}
 }
 
+void AOrthogonalCombatRoom::RegisterHostileBolt(AOrthogonalBolt& Bolt)
+{
+	HostileBolts.RemoveAllSwap([](const auto& Item) { return !Item.IsValid(); });
+	HostileBolts.Add(&Bolt);
+}
+
+void AOrthogonalCombatRoom::ClearHostileBolts()
+{
+	// The projectile may outlive a defeated ranger, but never crosses a wave boundary.
+	for (const auto& Item : HostileBolts)
+	{
+		if (auto* Bolt = Item.Get())
+		{
+			Bolt->Destroy();
+		}
+	}
+	HostileBolts.Reset();
+}
+
 void AOrthogonalCombatRoom::HandleEnemyDeath(const FOrthogonalHit& Hit)
 {
 	Enemies.RemoveSingleSwap(CastChecked<AOrthogonalChaser>(Hit.Target.Get()));
@@ -181,6 +215,7 @@ void AOrthogonalCombatRoom::HandleEnemyDeath(const FOrthogonalHit& Hit)
 	{
 		return;
 	}
+	ClearHostileBolts();
 	if (GetWaveNumber() == GetWaveCount())
 	{
 		Phase = EOrthogonalRoomPhase::Victory;
@@ -194,6 +229,7 @@ void AOrthogonalCombatRoom::HandleEnemyDeath(const FOrthogonalHit& Hit)
 void AOrthogonalCombatRoom::HandlePlayerDeath(const FOrthogonalHit& Hit)
 {
 	Phase = EOrthogonalRoomPhase::Defeat;
+	ClearHostileBolts();
 	SetActorTickEnabled(false);
 	for (int32 Index = 0; Index < Marked; ++Index)
 	{

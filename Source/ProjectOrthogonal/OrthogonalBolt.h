@@ -5,8 +5,9 @@
 #include "OrthogonalAbilitySystemComponent.h"
 #include "OrthogonalBolt.generated.h"
 
+class UMaterialInterface;
+class UOrthogonalProjectileCollision;
 class UProjectileMovementComponent;
-class USphereComponent;
 class UStaticMeshComponent;
 class USoundBase;
 
@@ -17,14 +18,17 @@ class PROJECTORTHOGONAL_API AOrthogonalBolt : public AActor
 
 public:
 	AOrthogonalBolt();
+	static constexpr float HostileRadius = 12.f;
 	void Launch(const FOrthogonalAttack& InAttack, const FVector& Destination);
+	void LaunchHostile(const FOrthogonalAttack& InAttack, const FVector& Destination, float Speed, float Range = 1250.f);
+	bool IsHostile() const;
 
 private:
 	UFUNCTION()
 	void Impact(const FHitResult& Hit);
 
 	UPROPERTY(VisibleAnywhere)
-	TObjectPtr<USphereComponent> Collider;
+	TObjectPtr<UOrthogonalProjectileCollision> Collider;
 
 	UPROPERTY(VisibleAnywhere)
 	TObjectPtr<UProjectileMovementComponent> Movement;
@@ -34,6 +38,12 @@ private:
 
 	UPROPERTY(VisibleAnywhere)
 	TObjectPtr<UStaticMeshComponent> Tail;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> HostileCore;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> HostileTrail;
 
 	UPROPERTY(EditDefaultsOnly, Category="Combat")
 	TObjectPtr<USoundBase> SparkSound;

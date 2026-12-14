@@ -41,7 +41,7 @@ UOrthogonalHurtboxComponent::UOrthogonalHurtboxComponent()
 }
 
 bool UOrthogonalHurtboxComponent::Sweep(const UWorld& World, const FVector& Start,
-	const FVector& Delta, float Radius, const FCollisionQueryParams& Params, FHitResult& OutHit)
+	const FVector& Delta, float Radius, EOrthogonalHurtboxRole SourceRole, const FCollisionQueryParams& Params, FHitResult& OutHit)
 {
 	TArray<FHitResult> Candidates;
 	World.SweepMultiByObjectType(Candidates, Start, Start + Delta, FQuat::Identity,
@@ -52,7 +52,8 @@ bool UOrthogonalHurtboxComponent::Sweep(const UWorld& World, const FVector& Star
 	for (const FHitResult& Candidate : Candidates)
 	{
 		auto* Shape = Cast<UOrthogonalHurtboxComponent>(Candidate.GetComponent());
-		if (!Shape)
+		// Skip allies before ranking intersections. Neutral targets block either side.
+		if (!Shape || Shape->Role == SourceRole)
 		{
 			continue;
 		}
@@ -96,15 +97,29 @@ bool UOrthogonalProjectileCollision::MoveComponentImpl(const FVector& Delta, con
 		return Super::MoveComponentImpl(Delta, NewRotation, bSweep, OutHit, MoveFlags, Teleport);
 	}
 
+	FVector Step = Delta;
+	if (SourceRole == EOrthogonalHurtboxRole::Enemy)
+	{
+		// A lifespan timer can expire after the movement tick. Clip its last sweep as well.
+		const double Distance = Delta.Size();
+		const double Allowed = FMath::Min(Distance, RemainingRange);
+		Step *= Allowed / Distance;
+		RemainingRange -= Allowed;
+		if (Allowed <= 0.)
+		{
+			return Super::MoveComponentImpl(Step, NewRotation, true, OutHit, MoveFlags, Teleport);
+		}
+	}
+
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(OrthogonalHurtbox), false, GetOwner());
 	Params.AddIgnoredActor(GetOwner()->GetOwner());
 	FHitResult TargetHit;
 	const bool bTarget = UOrthogonalHurtboxComponent::Sweep(*GetWorld(), GetComponentLocation(),
-		Delta, GetScaledSphereRadius(), Params, TargetHit);
+		Step, GetScaledSphereRadius(), SourceRole, Params, TargetHit);
 
 	// Leave wall detection to the native sphere. A nearer wall takes precedence over a target.
 	const float Fraction = bTarget ? TargetHit.Time : 1.f;
-	const bool bMoved = Super::MoveComponentImpl(Delta * Fraction, NewRotation, true, OutHit, MoveFlags, Teleport);
+	const bool bMoved = Super::MoveComponentImpl(Step * Fraction, NewRotation, true, OutHit, MoveFlags, Teleport);
 	if (bTarget && OutHit)
 	{
 		if (OutHit->bBlockingHit)

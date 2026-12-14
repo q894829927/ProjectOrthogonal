@@ -16,6 +16,8 @@ struct FOrthogonalAttack
 	TObjectKey<AActor> Causer;
 	TObjectKey<AActor> CreditOwner;
 	float Damage = 0.f;
+	FVector Direction = FVector::ZeroVector;
+	float KnockbackDistance = 0.f;
 };
 
 struct FOrthogonalHit

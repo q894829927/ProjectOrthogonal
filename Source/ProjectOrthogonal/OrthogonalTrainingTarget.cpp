@@ -26,6 +26,7 @@ AOrthogonalTrainingTarget::AOrthogonalTrainingTarget()
 	// At the practice camera's 54-degree pitch the plate projects farther along world X.
 	const FVector PlateCenter(0, 0, 147);
 	auto* Hurtbox = CreateDefaultSubobject<UOrthogonalHurtboxComponent>(TEXT("Hurtbox"));
+	Hurtbox->SetRole(EOrthogonalHurtboxRole::Target);
 	Hurtbox->SetupAttachment(RootComponent);
 	Hurtbox->SetRelativeLocation(PlateCenter);
 	Hurtbox->InitBoxExtent(FVector(75, 57, 8));

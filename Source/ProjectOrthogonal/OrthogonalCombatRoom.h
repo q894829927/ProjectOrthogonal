@@ -5,6 +5,8 @@
 #include "OrthogonalCombatRoom.generated.h"
 
 class AOrthogonalCharacter;
+class AOrthogonalBolt;
+class UOrthogonalRangerData;
 class AOrthogonalChaser;
 class UOrthogonalChaserData;
 class UOrthogonalGroundRing;
@@ -27,6 +29,7 @@ public:
 	AOrthogonalCombatRoom();
 	virtual void Tick(float DeltaSeconds) override;
 	void Start(AOrthogonalCharacter* Player);
+	void RegisterHostileBolt(AOrthogonalBolt& Bolt);
 
 	UFUNCTION(BlueprintPure, Category="Encounter")
 	EOrthogonalRoomPhase GetPhase() const { return Phase; }
@@ -53,9 +56,16 @@ private:
 	bool CanSpawnAt(const FVector& Position) const;
 	void HandleEnemyDeath(const FOrthogonalHit& Hit);
 	void HandlePlayerDeath(const FOrthogonalHit& Hit);
+	void ClearHostileBolts();
+
+	UPROPERTY(EditInstanceOnly, Category="Encounter", meta=(ExactClass))
+	TObjectPtr<UOrthogonalChaserData> ChaserData;
 
 	UPROPERTY(EditInstanceOnly, Category="Encounter")
-	TObjectPtr<UOrthogonalChaserData> ChaserData;
+	TObjectPtr<UOrthogonalRangerData> RangerData;
+
+	UPROPERTY(EditInstanceOnly, Category="Encounter", meta=(ClampMin="0"))
+	TArray<int32> RangerCounts = { 0, 1, 2, 3 };
 
 	UPROPERTY(EditInstanceOnly, Category="Encounter", meta=(ClampMin="1"))
 	TArray<int32> WaveSizes = { 1, 3, 6, 10 };
@@ -75,6 +85,7 @@ private:
 
 	TWeakObjectPtr<AOrthogonalCharacter> Target;
 	TArray<TWeakObjectPtr<AOrthogonalChaser>> Enemies;
+	TArray<TWeakObjectPtr<AOrthogonalBolt>> HostileBolts;
 	EOrthogonalRoomPhase Phase = EOrthogonalRoomPhase::Waiting;
 	int32 WaveIndex = INDEX_NONE;
 	int32 Pending = 0;

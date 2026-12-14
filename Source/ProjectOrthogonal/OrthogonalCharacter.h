@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "AbilitySystemInterface.h"
 #include "GameFramework/Character.h"
+#include "OrthogonalKnockback.h"
 #include "OrthogonalCharacter.generated.h"
 
 class AOrthogonalBolt;
@@ -35,6 +36,7 @@ private:
 	void SetFiring(const FInputActionValue& Value);
 	void AimAtCursor(APlayerController& Player);
 	void Shoot();
+	void ReactToDamage(const FOrthogonalHit& Hit);
 	void HandleDeath();
 	void Retry();
 
@@ -62,6 +64,12 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category="Combat")
 	TObjectPtr<USoundBase> PulseSound;
 
+	UPROPERTY()
+	TObjectPtr<USoundBase> ImpactSound;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> HitFlash;
+
 	UPROPERTY(EditDefaultsOnly, Category="Input")
 	TObjectPtr<UInputMappingContext> PlayerMapping;
 
@@ -76,4 +84,6 @@ private:
 
 	float TimeUntilShot = 0.f;
 	bool bFiring = false;
+	FOrthogonalKnockback Knockback;
+	double FlashUntil = 0.;
 };

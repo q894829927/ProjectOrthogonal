@@ -7,6 +7,8 @@
 #include "OrthogonalAttributeSet.h"
 #include "OrthogonalCharacter.h"
 #include "OrthogonalChaser.h"
+#include "OrthogonalRanger.h"
+#include "OrthogonalBolt.h"
 #include "OrthogonalCombatRoom.h"
 #include "OrthogonalGroundRing.h"
 #include "OrthogonalTrainingTarget.h"
@@ -220,6 +222,18 @@ bool FOrthogonalRoomTest::RunTest(const FString& Parameters)
 		// Death callbacks can remove enemies from the room's list during this loop.
 		const auto Enemies = Room->GetEnemies();
 		if (!TestEqual(TEXT("Spawned chasers"), Enemies.Num(), Count)) return false;
+		int32 Rangers = 0;
+		for (const auto& Enemy : Enemies)
+		{
+			Rangers += Enemy->IsA<AOrthogonalRanger>() ? 1 : 0;
+		}
+		TestEqual(TEXT("Mixed wave composition"), Rangers, Wave - 1);
+		FActorSpawnParameters Spawn;
+		Spawn.Owner = Enemies.Last().Get();
+		auto* PendingBolt = World->SpawnActor<AOrthogonalBolt>(FVector(-500, 0, 147), FRotator::ZeroRotator, Spawn);
+		Room->RegisterHostileBolt(*PendingBolt);
+		PendingBolt->LaunchHostile(ChaserASC(Enemies.Last().Get())->CaptureAttack(*PendingBolt), FVector(-450, 0, 147), 620.f);
+		TestTrue(TEXT("Incoming bolt is in flight"), IsValid(PendingBolt));
 		for (int32 Index = 0; Index < Count; ++Index)
 		{
 			auto* Enemy = Enemies[Index].Get();
@@ -232,6 +246,7 @@ bool FOrthogonalRoomTest::RunTest(const FString& Parameters)
 			}
 			TestEqual(TEXT("Each death counted once"), Room->GetRemainingCount(), Count - Index - 1);
 		}
+		TestFalse(TEXT("Wave clear removes the hostile projectile"), IsValid(PendingBolt));
 		if (Wave < 4)
 		{
 			if (!TestTrue(TEXT("Intermission after wave"), Await(EPhase::Intermission))) return false;

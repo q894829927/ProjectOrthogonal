@@ -47,4 +47,6 @@ private:
 	TWeakObjectPtr<AOrthogonalCombatRoom> Room;
 	TArray<TWeakObjectPtr<UOrthogonalAbilitySystemComponent>> Targets;
 	TArray<FDamageNumber> DamageNumbers;
+	FVector LastThreat = FVector::ZeroVector;
+	double LastDamageTime = -1.;
 };
