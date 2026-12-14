@@ -6,7 +6,7 @@
 
 - 这是 UE 5.9 的斜俯视 3D 动作肉鸽。先打磨移动、瞄准、射击和被动道具联动。默认射击不减速，开局暂不加冲刺和主动道具。
 - 道具通过共用规则自然联动，避免只改数值的重复道具，不做固定配方或联动统计。设计以两阶段文档为准，重叠部分采用第二阶段修订。早期提案和道具表供参考。
-- [练习场](Content/Maps/L_Practice.umap)使用 Manny 和 Enhanced Input。[C++ 模块](Source/ProjectOrthogonal)中，`OrthogonalCharacter` 负责移动、镜头与发射，`OrthogonalAnimInstance` 提供动画参数，`OrthogonalBolt` 处理碰撞。角色和训练靶通过 `OrthogonalAbilitySystemComponent` 与 `OrthogonalAttributeSet` 结算伤害。
+- [练习场](Content/Maps/L_Practice.umap)使用 Manny 和 Enhanced Input。[C++ 模块](Source/ProjectOrthogonal)中，`OrthogonalCharacter` 负责移动、镜头与发射，`OrthogonalAnimInstance` 提供动画参数，`OrthogonalHitDetection` 检测弹体命中，`OrthogonalBolt` 处理撞击。角色和训练靶通过 `OrthogonalAbilitySystemComponent` 与 `OrthogonalAttributeSet` 结算伤害。
 
 ## UE 5.9 工程实现
 
@@ -20,6 +20,7 @@
 以下约定随相关功能落地，当前实现进度见[开发记录](docs/开发记录.md)。
 
 - **职责**　GAS 管理属性、能力和效果。伤害与治疗分别通过统一入口结算。攻击实体负责运动和碰撞，命中与消亡分开处理。道具通过属性、行为、事件和规则组合扩展，避免在角色或弹体中逐个判断道具 ID。
+- **命中**　移动胶囊和受击区域分开配置。水平弹体从发射首段到飞行共用[连续检测](Source/ProjectOrthogonal/OrthogonalHitDetection.cpp)，通过 `CombatHurtbox` 查询受击区，保留墙体遮挡。调整镜头俯角、靶面或弹道高度后，重新验证正面、侧向和斜向的命中边界。
 - **来源与继承**　分别保留最初触发者、当前施加者、实际伤害载体和收益归属。延迟效果保留必要的来源标识与位置，弹体销毁后仍能判定归属。明确哪些属性在发射时锁定，哪些在结算时读取。继承已结算伤害时记录已生效的增幅，默认不重复计算。
 - **结算顺序**　按[第二阶段 Q28–29](docs/Orthogonal-第二阶段-道具与联动规则.pdf#page=7)读取命中前状态、计算伤害、记录实际扣盾和扣血并锁定致死来源，再施加命中附加状态，检查免死和复活，最后确认死亡。确认最终死亡后，符合条件的击杀和奖励各结算一次。区分生命值变化、真实受伤、支付、消亡和死亡。
 - **联动**　按[第二阶段 Q41–44](docs/Orthogonal-第二阶段-道具与联动规则.pdf#page=11)区分真实事件与触发资格。默认同一真实事件经多条路径到达同一效果实例只触发一次。暴击和击杀分开计数。新命中可继续联动，阻止同一时刻无条件相互生成。不得为优化性能擅自加入统一连锁层数、数量上限或冷却。
@@ -35,7 +36,7 @@ $build = 'E:\Unreal engine\UE_5.9\Engine\Build\BatchFiles\Build.bat'
 ```
 
 - **构建**　编辑器运行时，适合热更新的 C++ 实现改动可用 Live Coding。反射声明或模块依赖变更需验证常规构建。构造默认值变更应复查已有蓝图和实例是否生效。保留用户未保存的工作。
-- **自动化**　修改战斗结算或弹体时，在编辑器控制台执行 `Automation RunTests ProjectOrthogonal.Combat`。现有[用例](Source/ProjectOrthogonal/OrthogonalCombatTests.cpp)覆盖实际扣血、同帧重复致死、命中时救回、载体销毁后的归属及近距离碰撞。新增联动时覆盖重复路径去重和独立命中分别触发。
+- **自动化**　修改战斗结算或弹体时，在编辑器控制台执行 `Automation RunTests ProjectOrthogonal.Combat`。[结算用例](Source/ProjectOrthogonal/OrthogonalCombatTests.cpp)覆盖实际扣血、同帧重复致死、命中时救回、载体销毁后的归属及近距离碰撞。[命中用例](Source/ProjectOrthogonal/OrthogonalHitTests.cpp)覆盖擦边、脱靶、最近目标与薄墙遮挡。新增联动时覆盖重复路径去重和独立命中分别触发。
 - **试玩**　在练习场按 `Alt + P` 进行 PIE 试玩。按改动检查移动射击、瞄准、贴墙碰撞或受击表现。调整弹道高度或护栏时，复查四面墙的命中闪光与可见边缘。
 - **交付**　分别报告实际完成的编译、自动化测试和 PIE 验证。仅改文档或版本信息时检查差异、链接、版本及 Git 状态即可。
 

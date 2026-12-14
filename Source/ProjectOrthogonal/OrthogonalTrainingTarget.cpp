@@ -1,6 +1,7 @@
 #include "OrthogonalTrainingTarget.h"
 
 #include "OrthogonalAbilitySystemComponent.h"
+#include "OrthogonalHitDetection.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -14,13 +15,20 @@ AOrthogonalTrainingTarget::AOrthogonalTrainingTarget()
 	SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("Foot")));
 	AbilitySystem = CreateDefaultSubobject<UOrthogonalAbilitySystemComponent>(TEXT("AbilitySystem"));
 
-	// The pivot sits on the floor. The capsule's straight section reaches the bolt plane.
+	// Keep movement clearance independent of the projected plate.
 	auto* Body = CreateDefaultSubobject<UCapsuleComponent>(TEXT("Body"));
 	Body->SetupAttachment(RootComponent);
 	Body->SetRelativeLocation(FVector(0, 0, 100));
 	Body->InitCapsuleSize(54.f, 100.f);
 	Body->SetCollisionProfileName(TEXT("Pawn"));
 	Body->SetGenerateOverlapEvents(false);
+
+	// At the practice camera's 54-degree pitch the plate projects farther along world X.
+	const FVector PlateCenter(0, 0, 147);
+	auto* Hurtbox = CreateDefaultSubobject<UOrthogonalHurtboxComponent>(TEXT("Hurtbox"));
+	Hurtbox->SetupAttachment(RootComponent);
+	Hurtbox->SetRelativeLocation(PlateCenter);
+	Hurtbox->InitBoxExtent(FVector(75, 57, 8));
 
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cylinder(TEXT("/Engine/BasicShapes/Cylinder"));
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Steel(TEXT("/Game/Prototype/Materials/M_Steel"));
@@ -53,7 +61,7 @@ AOrthogonalTrainingTarget::AOrthogonalTrainingTarget()
 	const FVector Normal = Tilt.RotateVector(FVector::UpVector);
 	auto AddPlate = [&](const TCHAR* Name, float Offset, float Diameter, float Depth, UMaterialInterface* Material)
 	{
-		return AddCylinder(Name, FVector(0, 0, 147) + Normal * Offset, Tilt, Diameter, Depth, Material);
+		return AddCylinder(Name, PlateCenter + Normal * Offset, Tilt, Diameter, Depth, Material);
 	};
 	AddPlate(TEXT("Housing"), -17, 114, 14, Edge.Object);
 	AddPlate(TEXT("Bezel"), -8, 106, 4, Steel.Object);

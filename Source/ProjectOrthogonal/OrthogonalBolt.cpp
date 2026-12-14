@@ -1,6 +1,6 @@
 #include "OrthogonalBolt.h"
 
-#include "Components/SphereComponent.h"
+#include "OrthogonalHitDetection.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "AbilitySystemGlobals.h"
@@ -13,11 +13,12 @@
 AOrthogonalBolt::AOrthogonalBolt()
 {
 	InitialLifeSpan = 1.5f;
-	Collider = CreateDefaultSubobject<USphereComponent>(TEXT("Collider"));
+	Collider = CreateDefaultSubobject<UOrthogonalProjectileCollision>(TEXT("Collider"));
 	SetRootComponent(Collider);
 	Collider->InitSphereRadius(8.f);
 	Collider->SetCollisionProfileName(TEXT("BlockAllDynamic"));
 	Collider->SetCollisionResponseToChannel(ECC_WorldDynamic, ECR_Ignore);
+	Collider->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
 	Collider->SetGenerateOverlapEvents(false);
 	Collider->SetCanEverAffectNavigation(false);
 
@@ -67,10 +68,13 @@ void AOrthogonalBolt::Launch(const FOrthogonalAttack& InAttack, const FVector& D
 void AOrthogonalBolt::Impact(const FHitResult& Hit)
 {
 	Collider->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	if (auto* Target = Cast<UOrthogonalAbilitySystemComponent>(
-		UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(Hit.GetActor())))
+	if (Cast<UOrthogonalHurtboxComponent>(Hit.GetComponent()))
 	{
-		Target->ReceiveHit(Attack, Hit);
+		if (auto* Target = Cast<UOrthogonalAbilitySystemComponent>(
+			UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(Hit.GetActor())))
+		{
+			Target->ReceiveHit(Attack, Hit);
+		}
 	}
 	Tail->SetVisibility(false);
 	// The swept sphere stops one radius short. Center the flash on the surface even at a grazing angle.
