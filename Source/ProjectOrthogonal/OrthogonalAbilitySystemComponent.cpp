@@ -1,10 +1,13 @@
 #include "OrthogonalAbilitySystemComponent.h"
 
 #include "OrthogonalAttributeSet.h"
+#include "OrthogonalReactions.h"
+#include "OrthogonalStatus.h"
 #include "AbilitySystemGlobals.h"
 #include "Engine/World.h"
 #include "NativeGameplayTags.h"
 
+UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_Orthogonal_Status, "Status");
 UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_Data_Damage, "Data.Damage");
 DEFINE_LOG_CATEGORY_STATIC(LogOrthogonalCombat, Log, All);
 
@@ -92,7 +95,7 @@ FOrthogonalAttack UOrthogonalAbilitySystemComponent::CaptureAttack(AActor& Cause
 	Attack.Instigator = GetAvatarActor();
 	Attack.Causer = &Causer;
 	Attack.CreditOwner = GetOwnerActor();
-	Attack.Damage = Stats->GetAttackPower();
+	Attack.Damage = Attack.CapturedPower = Stats->GetAttackPower();
 	return Attack;
 }
 
@@ -106,8 +109,23 @@ bool UOrthogonalAbilitySystemComponent::IsProtected() const
 	return ProtectedUntil > 0. && GetWorld()->GetTimeSeconds() < ProtectedUntil;
 }
 
-FOrthogonalHitResult UOrthogonalAbilitySystemComponent::ReceiveHit(const FOrthogonalAttack& Attack, const FHitResult& Contact)
+FOrthogonalHitResult UOrthogonalAbilitySystemComponent::ReceiveHit(const FOrthogonalAttack& Attack, const FHitResult& Contact,
+	FOrthogonalReactionQueue* Queue)
 {
+	FOrthogonalReactionQueue Local;
+	FOrthogonalHitResult Result;
+	{
+		TGuardValue<FOrthogonalReactionQueue*> Scope(ActiveQueue, Queue ? Queue : &Local);
+		Result = ResolveHit(Attack, Contact);
+	}
+	if (!Queue) Local.Drain();
+	return Result;
+}
+
+FOrthogonalHitResult UOrthogonalAbilitySystemComponent::ResolveHit(const FOrthogonalAttack& Attack, const FHitResult& Contact)
+{
+	using E = EOrthogonalEvent;
+	using K = EOrthogonalAttackKind;
 	FOrthogonalHitResult Result;
 	if (!IsAlive())
 	{
@@ -126,6 +144,14 @@ FOrthogonalHitResult UOrthogonalAbilitySystemComponent::ReceiveHit(const FOrthog
 	Hit.Attack.Context.AddHitResult(Contact, true);
 	Hit.Attack.Context.AddOrigin(Attack.Origin);
 	Hit.Target = GetAvatarActor();
+	auto CaptureStatuses = [this](FGameplayTagContainer& ResultTags)
+	{
+		for (const auto& Tag : GetOwnedGameplayTags())
+		{
+			if (Tag.MatchesTag(TAG_Orthogonal_Status)) ResultTags.AddTag(Tag);
+		}
+	};
+	CaptureStatuses(Hit.BeforeStatuses);
 	Hit.HealthBefore = Stats->GetHealth();
 	FGameplayEffectSpec Spec(GetDefault<UOrthogonalDamageEffect>(), Hit.Attack.Context, 1.f);
 	Spec.SetSetByCallerMagnitude(TAG_Data_Damage, FMath::Max(0.f, Attack.Damage));
@@ -138,7 +164,8 @@ FOrthogonalHitResult UOrthogonalAbilitySystemComponent::ReceiveHit(const FOrthog
 	}
 
 	Result.Status = EOrthogonalHitStatus::Accepted;
-	Hit.EventId = FOrthogonalAttack::NextId();
+	// A periodic tick can deal damage and kill, but it is not another physical contact.
+	if (Attack.Kind != K::Periodic) Hit.EventId = FOrthogonalAttack::NextId();
 	Hit.ParentEventId = Attack.ParentEventId;
 	Hit.HealthAfter = Stats->GetHealth();
 	Hit.HealthLost = Hit.HealthBefore - Hit.HealthAfter;
@@ -156,11 +183,23 @@ FOrthogonalHitResult UOrthogonalAbilitySystemComponent::ReceiveHit(const FOrthog
 			ProtectedUntil = GetWorld()->GetTimeSeconds() + ProtectionDuration;
 		}
 	}
-	OnHit.Broadcast(Hit);
-	if (Hit.HealthLost > 0.f)
+	FVector EventPoint = Contact.ImpactPoint;
+	const auto Emit = [&](E Type, uint64 Id, uint64 Parent, const FGameplayTagContainer& Tags)
 	{
+		Dispatch({Type, Id, Parent, Hit.Attack, Hit.Target, EventPoint, Attack.StatusTag}, Tags);
+	};
+	if (Hit.EventId)
+	{
+		const E ContactType = Attack.Kind == K::Projectile ? E::ProjectileHit : Attack.Kind == K::Area ? E::AreaHit : E::Hit;
+		Emit(ContactType, Hit.EventId, Hit.ParentEventId, Hit.BeforeStatuses);
+		OnHit.Broadcast(Hit);
+	}
+	if (Hit.DamageEventId)
+	{
+		Emit(E::Damage, Hit.DamageEventId, Hit.EventId ? Hit.EventId : Hit.ParentEventId, Hit.BeforeStatuses);
 		OnDamageReceived.Broadcast(Hit);
 	}
+	CaptureStatuses(Hit.FinalStatuses);
 
 	// Finish on-hit reactions before committing the lethal hit. A saved target grants no kill.
 	if (bLethal)
@@ -173,15 +212,20 @@ FOrthogonalHitResult UOrthogonalAbilitySystemComponent::ReceiveHit(const FOrthog
 		LifeState = ELifeState::Dead;
 		ProtectedUntil = 0.;
 		Result.bKilled = true;
+		// Capture once before death listeners can disable or move the victim's hurtbox.
+		EventPoint = GetReactionCenter();
 		Hit.DeathEventId = FOrthogonalAttack::NextId();
+		Emit(E::Death, Hit.DeathEventId, Hit.DamageEventId, Hit.FinalStatuses);
 		OnDeath.Broadcast(Hit);
 		AActor* Credit = Attack.CreditOwner.ResolveObjectPtr();
 		if (auto* Source = Cast<UOrthogonalAbilitySystemComponent>(
 			UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(Credit)))
 		{
 			Hit.KillEventId = FOrthogonalAttack::NextId();
+			Emit(E::Kill, Hit.KillEventId, Hit.DeathEventId, Hit.FinalStatuses);
 			Source->OnKill.Broadcast(Hit);
 		}
+		if (Statuses) Statuses->Clear(*this);
 	}
 	return Result;
 }

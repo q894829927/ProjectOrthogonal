@@ -3,6 +3,7 @@
 #include "OrthogonalChaser.h"
 #include "OrthogonalCombatRoom.h"
 #include "OrthogonalGroundRing.h"
+#include "OrthogonalReactions.h"
 #include "OrthogonalHitDetection.h"
 #include "AbilitySystemGlobals.h"
 #include "Engine/OverlapResult.h"
@@ -38,13 +39,13 @@ namespace
 
 	// Query the same independent hurtboxes used by the projectile sweep. Distances refer
 	// to centers projected onto the combat plane, independent of the movement capsule.
-	TArray<FContactCandidate> Gather(const AOrthogonalBolt& Bolt, const FVector& From, float Radius, AActor* Exclude)
+	TArray<FContactCandidate> Gather(UWorld& World, AActor* Owner, const FVector& From, float Radius, AActor* Exclude)
 	{
-		FCollisionQueryParams Params(SCENE_QUERY_STAT(OrthogonalArea), false, Bolt.GetOwner());
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(OrthogonalArea), false, Owner);
 		if (Exclude) Params.AddIgnoredActor(Exclude);
 		TArray<FOverlapResult> Nearby;
 		FOrthogonalQueryStats::Record();
-		Bolt.GetWorld()->OverlapMultiByObjectType(Nearby, From, FQuat::Identity,
+		World.OverlapMultiByObjectType(Nearby, From, FQuat::Identity,
 			FCollisionObjectQueryParams(ECC_GameTraceChannel1), FCollisionShape::MakeSphere(Radius), Params);
 		TArray<FContactCandidate> Targets;
 		for (const auto& Entry : Nearby)
@@ -68,7 +69,7 @@ bool AOrthogonalBolt::TryRicochet(const FVector& WallNormal)
 {
 	if (!Flight.Plan || !Flight.Plan->Ricochets.IsValidIndex(Flight.Ricochet.Index)) return false;
 	const FVector From = GetActorLocation();
-	auto Options = Gather(*this, From, FullRange, nullptr);
+	auto Options = Gather(*GetWorld(), GetOwner(), From, FullRange, nullptr);
 	const bool bInCombat = Options.ContainsByPredicate([](const auto& Entry) { return !Entry.bDummy; });
 	if (!Options.IsEmpty() && !bInCombat)
 	{
@@ -173,12 +174,19 @@ void AOrthogonalBolt::Pulse(const FOrthogonalPlanEffect& Source, const FOrthogon
 	auto Area = Hit.Attack.MakeArea(Point, Source.Effect.DamageMultiplier, Hit.EventId);
 	Area.SourceItemId = Source.ItemId;
 	Area.EffectKey = Source.Effect.EffectKey;
-	auto Targets = Gather(*this, Point, Radius, Hit.Target.Get());
+	if (IsValid(GetOwner())) OrthogonalArea::Apply(*GetOwner(), MoveTemp(Area), Hit.Target.Get(), Radius, nullptr);
+}
+
+void OrthogonalArea::Apply(AActor& Owner, FOrthogonalAttack Area, AActor* Exclude, float Radius, FOrthogonalReactionQueue* Queue)
+{
+	UWorld* World = Owner.GetWorld();
+	const FVector Point = Area.Origin;
+	auto Targets = Gather(*World, &Owner, Point, Radius, Exclude);
 	Targets.Sort(StableOrder);
 	TArray<TObjectKey<AActor>, TInlineAllocator<8>> Applied;
 	for (const auto& Candidate : Targets)
 	{
-		if (!IsValid(this)) return;
+		if (!IsValid(&Owner)) return;
 		auto* Box = Candidate.Box.Get();
 		if (!Box) continue;
 		AActor* Actor = Box->GetOwner();
@@ -187,21 +195,20 @@ void AOrthogonalBolt::Pulse(const FOrthogonalPlanEffect& Source, const FOrthogon
 		auto* ASC = Combatant(Actor);
 		if (!ASC || !ASC->IsAlive()) continue;
 		FOrthogonalQueryStats::Record();
-		if (GetWorld()->LineTraceTestByObjectType(Point, Candidate.Center, FCollisionObjectQueryParams(ECC_WorldStatic))) continue;
+		if (World->LineTraceTestByObjectType(Point, Candidate.Center, FCollisionObjectQueryParams(ECC_WorldStatic))) continue;
 		Applied.Add(Key);
 		Area.Direction = (Candidate.Center - Point).GetSafeNormal2D();
 		FHitResult Contact(Actor, Box, Candidate.Center, -Area.Direction);
-		// Area contacts are new GAS facts. Only projectile contacts enter DispatchHit.
-		ASC->ReceiveHit(Area, Contact);
+		ASC->ReceiveHit(Area, Contact, Queue);
 	}
 
-	if (!IsValid(this) || !IsValid(GetOwner()) || GetNetMode() == NM_DedicatedServer) return;
+	if (!IsValid(&Owner) || Owner.GetNetMode() == NM_DedicatedServer) return;
 	// Keep the brief ring independent of the projectile, which may end this frame.
-	auto* Ring = NewObject<UOrthogonalGroundRing>(GetOwner());
+	auto* Ring = NewObject<UOrthogonalGroundRing>(&Owner);
 	Ring->SetWorldLocation(Point);
 	Ring->RegisterComponent();
 	Ring->Configure(Radius, true);
 	Ring->ShowStrike(1.f, .5f);
 	FTimerHandle Lifetime;
-	GetWorldTimerManager().SetTimer(Lifetime, FTimerDelegate::CreateWeakLambda(Ring, [Ring]() { Ring->DestroyComponent(); }), .11f, false);
+	World->GetTimerManager().SetTimer(Lifetime, FTimerDelegate::CreateWeakLambda(Ring, [Ring]() { Ring->DestroyComponent(); }), .11f, false);
 }

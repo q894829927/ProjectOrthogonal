@@ -3,7 +3,28 @@
 #include "CoreMinimal.h"
 #include "Engine/DataAsset.h"
 #include "GameplayTagContainer.h"
+#include "NativeGameplayTags.h"
 #include "OrthogonalItemDefinition.generated.h"
+
+namespace OrthogonalStatusTags
+{
+	UE_DECLARE_GAMEPLAY_TAG_EXTERN(Burning);
+	UE_DECLARE_GAMEPLAY_TAG_EXTERN(Poisoned);
+}
+
+UENUM(BlueprintType)
+enum class EOrthogonalEvent : uint8
+{
+	ProjectileHit, AreaHit, Hit, Damage, Death, Kill,
+	StatusApplied, StatusEntered, StatusRefreshed, StatusStacked, StatusThreshold, StatusEnded,
+	Count UMETA(Hidden)
+};
+
+UENUM(BlueprintType)
+enum class EOrthogonalStacking : uint8
+{
+	Refresh, Extend, Intensify, Independent, Threshold
+};
 
 UENUM(BlueprintType)
 enum class EOrthogonalItemRarity : uint8
@@ -14,7 +35,7 @@ enum class EOrthogonalItemRarity : uint8
 UENUM(BlueprintType)
 enum class EOrthogonalItemEffectKind : uint8
 {
-	Multishot, Pierce, Ricochet, Split, Shockwave
+	Multishot, Pierce, Ricochet, Split, Shockwave, ApplyStatus, Burst, GrantTrigger
 };
 
 // Kind determines the phase and stacking rule. Keys are stable within one definition.
@@ -34,18 +55,43 @@ struct PROJECTORTHOGONAL_API FOrthogonalItemEffect
 	int32 Priority = 0;
 
 	// Projectile count for a fan, otherwise uses per copy.
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Effect", meta=(ClampMin="1", EditCondition="Kind != EOrthogonalItemEffectKind::Shockwave", EditConditionHides))
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Effect", meta=(ClampMin="1", EditCondition="Kind != EOrthogonalItemEffectKind::Shockwave && Kind != EOrthogonalItemEffectKind::Burst && Kind != EOrthogonalItemEffectKind::GrantTrigger", EditConditionHides))
 	int32 Count = 1;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Effect", meta=(ClampMin="0", EditCondition="Kind != EOrthogonalItemEffectKind::Pierce", EditConditionHides))
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Effect", meta=(ClampMin="0", EditCondition="Kind != EOrthogonalItemEffectKind::Pierce && Kind != EOrthogonalItemEffectKind::GrantTrigger", EditConditionHides))
 	float DamageMultiplier = 1.f;
 
 	// Adjacent shot spacing for a fan, deflection per side for a split.
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Effect", meta=(ClampMin="0", ClampMax="180", Units="deg", EditCondition="Kind == EOrthogonalItemEffectKind::Multishot || Kind == EOrthogonalItemEffectKind::Split", EditConditionHides))
 	float AngleDegrees = 0.f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Effect", meta=(ClampMin="0", Units="cm", EditCondition="Kind == EOrthogonalItemEffectKind::Shockwave", EditConditionHides))
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Effect", meta=(ClampMin="0", Units="cm", EditCondition="Kind == EOrthogonalItemEffectKind::Shockwave || Kind == EOrthogonalItemEffectKind::Burst", EditConditionHides))
 	float RadiusCm = 0.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Trigger", meta=(EditCondition="Kind == EOrthogonalItemEffectKind::ApplyStatus || Kind == EOrthogonalItemEffectKind::Burst || Kind == EOrthogonalItemEffectKind::GrantTrigger", EditConditionHides))
+	EOrthogonalEvent Trigger = EOrthogonalEvent::ProjectileHit;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Trigger", meta=(EditCondition="Kind == EOrthogonalItemEffectKind::GrantTrigger", EditConditionHides))
+	EOrthogonalEvent Grants = EOrthogonalEvent::Kill;
+
+	// Conditions on a hit see the target before this hit. Kill and death see its final state.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Trigger", meta=(Categories="Status", EditCondition="Kind == EOrthogonalItemEffectKind::Burst || Kind == EOrthogonalItemEffectKind::ApplyStatus", EditConditionHides))
+	FGameplayTag RequiredStatus;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Status", meta=(Categories="Status", EditCondition="Kind == EOrthogonalItemEffectKind::ApplyStatus", EditConditionHides))
+	FGameplayTag StatusTag;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Status", meta=(EditCondition="Kind == EOrthogonalItemEffectKind::ApplyStatus", EditConditionHides))
+	EOrthogonalStacking Stacking = EOrthogonalStacking::Refresh;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Status", meta=(Units="s", ClampMin="0.01", EditCondition="Kind == EOrthogonalItemEffectKind::ApplyStatus", EditConditionHides))
+	float DurationSeconds = 2.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Status", meta=(Units="s", ClampMin="0.01", EditCondition="Kind == EOrthogonalItemEffectKind::ApplyStatus", EditConditionHides))
+	float IntervalSeconds = .5f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Status", meta=(ClampMin="1", EditCondition="Kind == EOrthogonalItemEffectKind::ApplyStatus && Stacking == EOrthogonalStacking::Threshold", EditConditionHides))
+	int32 Threshold = 1;
 
 	FGameplayTag MechanicTag() const;
 	FText Describe() const;

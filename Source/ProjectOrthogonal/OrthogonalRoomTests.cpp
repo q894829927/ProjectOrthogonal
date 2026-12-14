@@ -21,7 +21,7 @@ void FOrthogonalRoomTest::GetTests(TArray<FString>& Names, TArray<FString>& Comm
 {
 	Names = { TEXT("FourWaves"), TEXT("DeathDuringWarning"), TEXT("DeathBetweenWaves"),
 		TEXT("OccupiedSpawn"), TEXT("PartialWave"), TEXT("CrowdProtection"), TEXT("StaggeredWindups"), TEXT("PushResistance"),
-		TEXT("RewardRun"), TEXT("RewardPool"), TEXT("EmptyPool"), TEXT("SingleOffer"), TEXT("ShockwaveClear"),
+		TEXT("RewardRun"), TEXT("RewardPool"), TEXT("ReactionOffers"), TEXT("EmptyPool"), TEXT("SingleOffer"), TEXT("ShockwaveClear"),
 		TEXT("DeathBeforeReward"), TEXT("DeathDuringReward"), TEXT("DeathOnGrant") };
 	Commands = Names;
 }
@@ -126,12 +126,15 @@ bool FOrthogonalRoomTest::RunTest(const FString& Parameters)
 	auto* DummyASC = CastChecked<UOrthogonalAbilitySystemComponent>(Dummy->GetAbilitySystemComponent());
 	auto* Room = World->SpawnActor<AOrthogonalCombatRoom>();
 	auto* Inventory = Player->GetInventory();
+	const bool bReactionOffers = Parameters == TEXT("ReactionOffers");
 	const bool bRewardRun = Parameters == TEXT("RewardRun");
 	const bool bEmpty = Parameters == TEXT("EmptyPool");
 	const bool bSingle = Parameters == TEXT("SingleOffer");
 	const TArray<FName> Route = { TEXT("Pierce"), TEXT("Ricochet"), TEXT("Split") };
 	Room->SetRewardSeed(408);
-	for (const TCHAR* Id : { TEXT("Multishot"), TEXT("Pierce"), TEXT("Ricochet"), TEXT("Split"), TEXT("Shockwave") })
+	TArray<const TCHAR*> PoolIds = { TEXT("Multishot"), TEXT("Pierce"), TEXT("Ricochet"), TEXT("Split"), TEXT("Shockwave") };
+	if (bReactionOffers) PoolIds.Append({ TEXT("Ember"), TEXT("Venom"), TEXT("Rupture"), TEXT("Fuse") });
+	for (const TCHAR* Id : PoolIds)
 	{
 		if (bEmpty || (bSingle && FName(Id) != TEXT("Multishot")) || (bRewardRun && !Route.Contains(FName(Id)))) continue;
 		const FString Path = FString::Printf(TEXT("/Game/Combat/Items/DA_%s.DA_%s"), Id, Id);
@@ -177,6 +180,31 @@ bool FOrthogonalRoomTest::RunTest(const FString& Parameters)
 		Room->SpawnPoints = { FVector(250, 0, 0), FVector(240, 110, 0) };
 	}
 	Room->Start(Player);
+	if (bReactionOffers)
+	{
+		auto Play = [&](int32 Seed, const TArray<FName>& Expected)
+		{
+			Inventory->Clear();
+			Room->SetRewardSeed(Seed);
+			for (int32 Index = 0; Index < Expected.Num(); ++Index)
+			{
+				Room->Choices.Reset();
+				Room->DrawChoices();
+				const auto& Options = Room->GetChoices();
+				if (!TestEqual(TEXT("Three offers"), Options.Num(), 3)) return false;
+				if (Index < 2)
+				{
+					TestFalse(TEXT("No trigger-only item before its prerequisites"), Options.ContainsByPredicate(
+						[](const auto& Choice) { return Choice->ItemId == TEXT("Fuse"); }));
+				}
+				if (!TestEqual(*FString::Printf(TEXT("Seed %d draw %d"), Seed, Index), Options[0]->ItemId, Expected[Index])) return false;
+				if (!TestTrue(TEXT("Grant first option"), Inventory->ApplyChange(Options[0], 1, EOrthogonalItemChange::Debug))) return false;
+			}
+			return true;
+		};
+		return Play(151, { TEXT("Ember"), TEXT("Rupture"), TEXT("Fuse") }) &&
+			Play(562, { TEXT("Venom"), TEXT("Rupture"), TEXT("Fuse") }) && Play(91, Route);
+	}
 	TestEqual(TEXT("Default wave count"), Room->GetWaveCount(), 4);
 	TestTrue(TEXT("Starts with spawn warning"), Room->GetPhase() == EPhase::Warning);
 	if (bShockwaveClear)

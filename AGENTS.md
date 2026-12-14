@@ -30,6 +30,7 @@
 - **来源与继承**　分别保留最初触发者、当前施加者、实际伤害载体和收益归属。延迟效果保留必要的来源标识与位置，弹体销毁后仍能判定归属。明确哪些属性在发射时锁定，哪些在结算时读取。继承已结算伤害时记录已生效的增幅，默认不重复计算。
 - **结算顺序**　按[第二阶段 Q28–29](docs/Orthogonal-第二阶段-道具与联动规则.pdf#page=7)读取命中前状态、计算伤害、记录实际扣盾和扣血并锁定致死来源，再施加命中附加状态，检查免死和复活，最后确认死亡。确认最终死亡后，符合条件的击杀和奖励各结算一次。区分生命值变化、真实受伤、支付、消亡和死亡。
 - **联动**　按[第二阶段 Q41–44](docs/Orthogonal-第二阶段-道具与联动规则.pdf#page=11)区分真实事件与触发资格。默认同一真实事件经多条路径到达同一效果实例只触发一次。暴击和击杀分开计数。新命中可继续联动，阻止同一时刻无条件相互生成。不得为优化性能擅自加入统一连锁层数、数量上限或冷却。
+- **状态与触发**　[条件传递](Source/ProjectOrthogonal/OrthogonalAttackPlan.cpp)在构筑变化时计算。[事件派发](Source/ProjectOrthogonal/OrthogonalReactions.cpp)保留原事件身份，击杀资格不增加实际击杀数。使用[目标 ASC 的状态计时器](Source/ProjectOrthogonal/OrthogonalStatus.cpp)处理持续伤害，不把每跳当成新的接触。修改这些路径时运行[状态](Source/ProjectOrthogonal/OrthogonalStatusTests.cpp)与[联动](Source/ProjectOrthogonal/OrthogonalReactionTests.cpp)用例。调整道具池后同步核对[种子测试](Source/ProjectOrthogonal/OrthogonalRoomTests.cpp)和[试玩示例](docs/README.md#在练习场调试构筑)。
 - **扩展**　按完整构筑确定攻击形态，各分支独立维护剩余次数和命中记录。新增攻击形态复用结算与事件流程。新增道具优先组合已有行为，确有新规则再增加独立实现。按需保留用于排错和归属判定的来源与父事件信息。
 
 ## 构建与验证

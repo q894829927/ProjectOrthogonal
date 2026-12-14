@@ -11,6 +11,17 @@ UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_Item_Ricochet, "Item.Mechanic.Ricochet");
 UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_Item_Split, "Item.Mechanic.Split");
 UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_Item_Shockwave, "Item.Mechanic.Shockwave");
 
+UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_Item_Status, "Item.Mechanic.ApplyStatus");
+UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_Item_Burst, "Item.Mechanic.Burst");
+UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_Item_OnKill, "Item.Trigger.Kill");
+UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_Item_GrantTrigger, "Item.Mechanic.GrantTrigger");
+
+namespace OrthogonalStatusTags
+{
+	UE_DEFINE_GAMEPLAY_TAG(Burning, "Status.Burning");
+	UE_DEFINE_GAMEPLAY_TAG(Poisoned, "Status.Poisoned");
+}
+
 FGameplayTag FOrthogonalItemEffect::MechanicTag() const
 {
 	using EKind = EOrthogonalItemEffectKind;
@@ -21,11 +32,35 @@ FGameplayTag FOrthogonalItemEffect::MechanicTag() const
 	case EKind::Ricochet: return TAG_Item_Ricochet;
 	case EKind::Split: return TAG_Item_Split;
 	case EKind::Shockwave: return TAG_Item_Shockwave;
+	case EKind::ApplyStatus: return TAG_Item_Status;
+	case EKind::Burst: return TAG_Item_Burst;
+	case EKind::GrantTrigger: return TAG_Item_GrantTrigger;
 	default: return {};
 	}
 }
 
 #define LOCTEXT_NAMESPACE "OrthogonalItems"
+static FText TriggerName(EOrthogonalEvent Event)
+{
+	using E = EOrthogonalEvent;
+	switch (Event)
+	{
+	case E::Hit: return LOCTEXT("HitEvent", "命中");
+	case E::ProjectileHit: return LOCTEXT("BoltHit", "子弹命中");
+	case E::AreaHit: return LOCTEXT("AreaHit", "范围命中");
+	case E::Damage: return LOCTEXT("Damage", "造成伤害");
+	case E::Death: return LOCTEXT("Death", "敌人死亡");
+	case E::Kill: return LOCTEXT("Kill", "击杀");
+	case E::StatusApplied: return LOCTEXT("Applied", "施加状态");
+	case E::StatusEntered: return LOCTEXT("Entered", "敌人进入异常状态");
+	case E::StatusRefreshed: return LOCTEXT("Refresh", "刷新状态");
+	case E::StatusStacked: return LOCTEXT("Stack", "叠加状态");
+	case E::StatusThreshold: return LOCTEXT("Threshold", "状态达到阈值");
+	case E::StatusEnded: return LOCTEXT("End", "状态结束");
+	default: return FText::GetEmpty();
+	}
+}
+
 FText FOrthogonalItemEffect::Describe() const
 {
 	using EKind = EOrthogonalItemEffectKind;
@@ -46,6 +81,17 @@ FText FOrthogonalItemEffect::Describe() const
 			: FText::Format(LOCTEXT("SplitStack", "每条弹道可分裂 {0} 次，每次产生 2 枚伤害为原弹 {1} 的子弹。"), Count, Damage);
 	case EKind::Shockwave:
 		return FText::Format(LOCTEXT("Shockwave", "命中引发半径 {0} 米的震荡，对其他敌人造成 {1} 伤害。"), RadiusCm / 100.f, Damage);
+	case EKind::ApplyStatus:
+		if (StatusTag == OrthogonalStatusTags::Burning)
+			return FText::Format(LOCTEXT("Burn", "{0}点燃敌人 {1} 秒，每 {2} 秒造成 {3} 伤害。"), TriggerName(Trigger), DurationSeconds, IntervalSeconds, Damage);
+		if (StatusTag == OrthogonalStatusTags::Poisoned)
+			return FText::Format(LOCTEXT("Poison", "{0}叠加 {1} 层中毒，每层每 {2} 秒造成 {3} 伤害。"), TriggerName(Trigger), Count, IntervalSeconds, Damage);
+		return FText::Format(LOCTEXT("OtherStatus", "{0}施加 {1}，持续 {2} 秒。"),
+			TriggerName(Trigger), FText::FromName(StatusTag.GetTagName()), DurationSeconds);
+	case EKind::Burst:
+		return FText::Format(LOCTEXT("Burst", "{0}时引爆敌人，对周围 {1} 米造成 {2} 伤害。"), TriggerName(Trigger), RadiusCm / 100.f, Damage);
+	case EKind::GrantTrigger:
+		return FText::Format(LOCTEXT("Relay", "{0}时，触发{1}效果。"), TriggerName(Trigger), TriggerName(Grants));
 	default: return FText::GetEmpty();
 	}
 }
@@ -67,6 +113,10 @@ FGameplayTagContainer UOrthogonalItemDefinition::GetMechanicTags() const
 	for (const auto& Effect : Effects)
 	{
 		Tags.AddTag(Effect.MechanicTag());
+		if (Effect.Trigger == EOrthogonalEvent::Kill && Effect.Kind != EOrthogonalItemEffectKind::GrantTrigger)
+		{
+			Tags.AddTag(TAG_Item_OnKill);
+		}
 	}
 	return Tags;
 }
@@ -115,12 +165,29 @@ bool UOrthogonalItemDefinition::ValidateDefinition(FString& Error) const
 		{
 			if (MaxCopies != 1) return Fail(TEXT("MaxCopies (must be 1 for a fan or shockwave)"));
 		}
+		if (Effect.Trigger >= EOrthogonalEvent::Count) return FailEffect(TEXT("Trigger"));
+		if (Effect.Kind == EKind::ApplyStatus)
+		{
+			if (!Effect.StatusTag.IsValid()) return FailEffect(TEXT("StatusTag"));
+			if (Effect.Trigger > EOrthogonalEvent::Hit) return FailEffect(TEXT("Trigger (requires a contact)"));
+			if (!FMath::IsFinite(Effect.IntervalSeconds) || Effect.IntervalSeconds < .01f)
+				return FailEffect(TEXT("IntervalSeconds"));
+			if (!FMath::IsFinite(Effect.DurationSeconds) || Effect.DurationSeconds < Effect.IntervalSeconds)
+				return FailEffect(TEXT("DurationSeconds"));
+			if (Effect.Stacking > EOrthogonalStacking::Threshold) return FailEffect(TEXT("Stacking"));
+			if (Effect.Stacking == EOrthogonalStacking::Threshold && Effect.Threshold < 1)
+				return FailEffect(TEXT("Threshold"));
+		}
+		if (Effect.Kind == EKind::GrantTrigger && (Effect.Grants >= EOrthogonalEvent::Count || Effect.Grants == Effect.Trigger))
+			return FailEffect(TEXT("Grants"));
+		if ((Effect.Kind == EKind::Burst || Effect.Kind == EKind::GrantTrigger) && MaxCopies != 1)
+			return Fail(TEXT("MaxCopies (must be 1 for a burst or trigger rule)"));
 		if (Effect.Kind == EKind::Multishot && Effect.Count < 2) return FailEffect(TEXT("Count"));
 		if (Effect.Kind == EKind::Multishot || Effect.Kind == EKind::Split)
 		{
 			if (!(Effect.AngleDegrees > 0.f && Effect.AngleDegrees < 180.f)) return FailEffect(TEXT("AngleDegrees"));
 		}
-		if (Effect.Kind == EKind::Shockwave && (!FMath::IsFinite(Effect.RadiusCm) || Effect.RadiusCm <= 0.f))
+		if ((Effect.Kind == EKind::Shockwave || Effect.Kind == EKind::Burst) && (!FMath::IsFinite(Effect.RadiusCm) || Effect.RadiusCm <= 0.f))
 		{
 			return FailEffect(TEXT("RadiusCm"));
 		}

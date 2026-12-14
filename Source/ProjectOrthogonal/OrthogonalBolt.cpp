@@ -135,6 +135,7 @@ void AOrthogonalBolt::Launch(const FOrthogonalAttack& InAttack, const FVector& D
 	Flight.Revision = Revision;
 	if (Flight.Plan) Flight.HitUses.SetNumZeroed(Flight.Plan->OnProjectileHit.Num());
 	Attack = InAttack;
+	Attack.Plan = Flight.Plan;
 	Attack.Direction = GetActorForwardVector().GetSafeNormal2D();
 	Attack.KnockbackDistance = 24.f;
 	StartFlight(FullRange);

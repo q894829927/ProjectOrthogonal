@@ -8,6 +8,7 @@
 #include "OrthogonalAttributeSet.h"
 #include "OrthogonalInventoryComponent.h"
 #include "OrthogonalItemDebug.h"
+#include "OrthogonalItemDefinition.h"
 #include "OrthogonalTrainingTarget.h"
 #include "CanvasItem.h"
 #include "Engine/Canvas.h"
@@ -169,18 +170,86 @@ void AOrthogonalHUD::TrackEnemy(AOrthogonalChaser& Enemy)
 	ASC->OnDeath.AddWeakLambda(this, [this, ASC](const FOrthogonalHit&) { Targets.RemoveSingleSwap(ASC); });
 }
 
+namespace
+{
+	const FLinearColor FireTint(1.f, .19f, .025f);
+	const FLinearColor PoisonTint(.46f, 1.f, .08f);
+
+	FLinearColor StatusColor(FGameplayTag Tag)
+	{
+		return Tag == OrthogonalStatusTags::Burning ? FireTint : PoisonTint;
+	}
+
+	// The card and the in-combat marker use the same silhouette at different scales.
+	void AddStatusGlyph(TArray<FCanvasUVTri>& Mesh, FGameplayTag Tag, FVector2D Center, double Scale)
+	{
+		using V = FVector2D;
+		auto Fan = [&](V Origin, TConstArrayView<V> Outline, FLinearColor Core, FLinearColor Edge)
+		{
+			V Previous = Center + Outline.Last() * Scale;
+			for (V Corner : Outline)
+			{
+				auto& T = Mesh.AddDefaulted_GetRef();
+				T.V0_Pos = Center + Origin * Scale;
+				T.V1_Pos = Previous;
+				T.V2_Pos = Center + Corner * Scale;
+				T.V0_Color = Core;
+				T.V1_Color = T.V2_Color = Edge;
+				Previous = T.V2_Pos;
+			}
+		};
+		if (Tag == OrthogonalStatusTags::Burning)
+		{
+			static const V Flame[] = {
+				{0, 48}, {-21, 42}, {-35, 24}, {-37, 4}, {-32, -20}, {-15, -6},
+				{-3, -25}, {-4, -55}, {16, -28}, {17, -6}, {34, -18}, {37, 7}, {34, 27}, {20, 42}
+			};
+			static const V Heart[] = { {0, 47}, {-16, 35}, {-18, 18}, {-8, 23}, {3, -10}, {18, 20}, {14, 38} };
+			const FLinearColor Gold(1.f, .72f, .11f);
+			Fan(V(0, 14), Flame, Gold, FireTint);
+			Fan(V(0, 30), Heart, FLinearColor::White, Gold);
+		}
+		else if (Tag == OrthogonalStatusTags::Poisoned)
+		{
+			static const V Drop[] = {
+				{0, -54}, {29, -7}, {35, 10}, {32, 26}, {22, 40}, {9, 46},
+				{-9, 46}, {-22, 40}, {-32, 26}, {-35, 10}, {-29, -7}
+			};
+			static const V Glint[] = { {-6, -23}, {-15, 4}, {-16, 21}, {-24, 12}, {-22, 0} };
+			Fan(V(-9, 8), Drop, FLinearColor(.85f, 1.f, .61f), PoisonTint);
+			Fan(V(-18, 3), Glint, FLinearColor::White, FLinearColor::White);
+		}
+	}
+}
+
 void AOrthogonalHUD::ShowDamage(const FOrthogonalHit& Hit)
 {
 	// Keep the world position so the last number outlives the defeated target.
+	const double Now = GetWorld()->GetTimeSeconds();
 	const bool bPlayer = Hit.Target.Get() == PlayerOwner->GetPawn();
 	if (bPlayer)
 	{
 		LastThreat = -Hit.Attack.Direction;
-		LastDamageTime = GetWorld()->GetTimeSeconds();
+		LastDamageTime = Now;
+	}
+	const FGameplayTag Status = Hit.Attack.Kind == EOrthogonalAttackKind::Periodic ? Hit.Attack.StatusTag : FGameplayTag();
+	if (Status.IsValid())
+	{
+		// Separate applications can tick together. Sum only their floating text, before rounding.
+		for (int32 I = DamageNumbers.Num() - 1; I >= 0 && DamageNumbers[I].StartTime == Now; --I)
+		{
+			auto& Number = DamageNumbers[I];
+			if (Number.Target == Hit.Target && Number.Status == Status)
+			{
+				Number.Amount += Hit.HealthLost;
+				Number.Text.Reset();
+				return;
+			}
+		}
 	}
 	const float Height = Hit.Target->IsA<AOrthogonalTrainingTarget>() ? 170.f : 80.f;
-	DamageNumbers.Add({ Hit.Target->GetActorLocation() + FVector(0, bPlayer ? -75 : 70, Height),
-		GetWorld()->GetTimeSeconds(), FString::FromInt(FMath::RoundToInt(Hit.HealthLost) * (bPlayer ? -1 : 1)), bPlayer });
+	const FVector Offset(0, bPlayer || Status.IsValid() ? -75 : 70, Height);
+	DamageNumbers.Add({ Hit.Target->GetActorLocation() + Offset, Now, Hit.HealthLost, bPlayer, Hit.Target, Status, {} });
 }
 
 void AOrthogonalHUD::DrawCombatFeedback(float Unit)
@@ -188,6 +257,7 @@ void AOrthogonalHUD::DrawCombatFeedback(float Unit)
 	const FLinearColor Ink(.005f, .012f, .021f, .95f);
 	UFont* Font = GEngine->GetMediumFont();
 	const bool bCrowded = Room.IsValid() && Room->GetRemainingCount() > 1;
+	TArray<FCanvasUVTri> StatusGlyphs;
 	for (const auto& Target : Targets)
 	{
 		const auto* ASC = Target.Get();
@@ -197,8 +267,10 @@ void AOrthogonalHUD::DrawCombatFeedback(float Unit)
 		}
 		const UOrthogonalAttributeSet& Stats = ASC->GetStats();
 		const bool bEnemy = ASC->GetOwner()->IsA<AOrthogonalChaser>();
+		const bool bBurning = ASC->GetGameplayTagCount(OrthogonalStatusTags::Burning) > 0;
+		const int32 Poison = ASC->GetGameplayTagCount(OrthogonalStatusTags::Poisoned);
 		// The back row of spawn sites projects onto the targets' labels at this camera pitch.
-		if (bCrowded && !bEnemy && Stats.GetHealth() >= Stats.GetMaxHealth())
+		if (bCrowded && !bEnemy && Stats.GetHealth() >= Stats.GetMaxHealth() && !bBurning && !Poison)
 		{
 			continue;
 		}
@@ -212,29 +284,60 @@ void AOrthogonalHUD::DrawCombatFeedback(float Unit)
 		const bool bMelee = bEnemy && !ASC->GetOwner()->IsA<AOrthogonalRanger>();
 		const FLinearColor Fill = bMelee ? FLinearColor(1.f, .07f, .045f) : FLinearColor(1.f, .48f, .06f);
 		DrawRect(Fill, Left, Y, Width * Stats.GetHealth() / Stats.GetMaxHealth(), Height);
-		if (bCrowded)
+		float LabelTop = Y - 4 * Unit;
+		if (!bCrowded)
 		{
-			continue;
+			const FString Label = FString::Printf(TEXT("%.0f / %.0f"), Stats.GetHealth(), Stats.GetMaxHealth());
+			float W, H;
+			GetTextSize(Label, W, H, Font, Unit);
+			LabelTop -= H;
+			DrawText(Label, Ink, Top.X - .5f * W + Unit, LabelTop + Unit, Font, Unit);
+			DrawText(Label, FLinearColor::White, Top.X - .5f * W, LabelTop, Font, Unit);
 		}
-		const FString Label = FString::Printf(TEXT("%.0f / %.0f"), Stats.GetHealth(), Stats.GetMaxHealth());
-		float W, H;
-		GetTextSize(Label, W, H, Font, Unit);
-		DrawText(Label, Ink, Top.X - .5f * W + Unit, Y - H - 3 * Unit, Font, Unit);
-		DrawText(Label, FLinearColor::White, Top.X - .5f * W, Y - H - 4 * Unit, Font, Unit);
+		if (bBurning || Poison)
+		{
+			const FString Stacks = Poison ? FString::FromInt(Poison) : FString();
+			float W = 0.f, H = 0.f;
+			if (Poison) GetTextSize(Stacks, W, H, Font, Unit);
+			const float BadgeW = ((bBurning ? 17.f : 0.f) + (Poison ? 17.f : 0.f) + 4.f) * Unit + W;
+			const float BadgeY = LabelTop - 11 * Unit;
+			const float BadgeX = Top.X - .5f * BadgeW;
+			DrawRect(Ink, BadgeX, BadgeY - 10 * Unit, BadgeW, 20 * Unit);
+			if (bBurning)
+			{
+				AddStatusGlyph(StatusGlyphs, OrthogonalStatusTags::Burning, FVector2D(BadgeX + 10 * Unit, BadgeY), .15 * Unit);
+			}
+			if (Poison)
+			{
+				const float NumberX = BadgeX + BadgeW - W - 3 * Unit;
+				AddStatusGlyph(StatusGlyphs, OrthogonalStatusTags::Poisoned, FVector2D(NumberX - 8 * Unit, BadgeY), .15 * Unit);
+				DrawText(Stacks, PoisonTint, NumberX, BadgeY - .5f * H, Font, Unit);
+			}
+		}
 	}
+	if (!StatusGlyphs.IsEmpty()) Canvas->K2_DrawTriangle(nullptr, MoveTemp(StatusGlyphs));
 
 	const double Now = GetWorld()->GetTimeSeconds();
 	constexpr float Lifetime = .55f;
 	DamageNumbers.RemoveAll([Now](const FDamageNumber& Number) { return Now - Number.StartTime >= Lifetime; });
-	for (const FDamageNumber& Number : DamageNumbers)
+	for (FDamageNumber& Number : DamageNumbers)
 	{
+		if (Number.Text.IsEmpty())
+		{
+			const int32 Amount = FMath::RoundToInt(Number.Amount);
+			Number.Text = Amount == 0 ? TEXT("<1") : FString::FromInt(Number.bPlayer ? -Amount : Amount);
+		}
 		const float T = (Now - Number.StartTime) / Lifetime;
 		const float Alpha = FMath::Min(1.f, (1.f - T) * 3.f);
 		const FVector Screen = Project(Number.Location);
-		const float X = Screen.X + (Number.bPlayer ? -22 - 18 * T : 5 + 18 * T) * Unit;
+		const bool bLeft = Number.bPlayer || Number.Status.IsValid();
+		const float Lane = Number.Status == OrthogonalStatusTags::Poisoned ? 30.f : 0.f;
+		const float X = Screen.X + (bLeft ? -22 - Lane - 18 * T : 5 + 18 * T) * Unit;
 		const float Y = Screen.Y - (12 + 94 * T) * Unit;
 		DrawText(Number.Text, FLinearColor(0, 0, 0, Alpha), X + Unit, Y + 2 * Unit, Font, 1.45f * Unit);
-		const FLinearColor Color = Number.bPlayer ? FLinearColor(1.f, .12f, .09f, Alpha) : FLinearColor(1.f, .84f, .49f, Alpha);
+		FLinearColor Color = Number.bPlayer ? FLinearColor(1.f, .12f, .09f)
+			: Number.Status.IsValid() ? StatusColor(Number.Status) : FLinearColor(1.f, .84f, .49f);
+		Color.A = Alpha;
 		DrawText(Number.Text, Color, X, Y, Font, 1.45f * Unit);
 	}
 }
@@ -344,27 +447,31 @@ namespace
 {
 	using EIcon = EOrthogonalItemEffectKind;
 
-	FLinearColor MechanicColor(EIcon Kind)
+	FLinearColor MechanicColor(const FOrthogonalItemEffect& Effect)
 	{
-		switch (Kind)
+		switch (Effect.Kind)
 		{
-		case EIcon::Pierce:    return FLinearColor(.035f, .88f, .61f);
-		case EIcon::Split:     return FLinearColor(.66f, .32f, 1.f);
-		case EIcon::Ricochet:  return FLinearColor(1.f, .58f, .085f);
-		case EIcon::Shockwave: return FLinearColor(1.f, .23f, .34f);
-		default:               return FLinearColor(.055f, .71f, 1.f);
+		case EIcon::Pierce:       return FLinearColor(.035f, .88f, .61f);
+		case EIcon::Split:        return FLinearColor(.66f, .32f, 1.f);
+		case EIcon::Ricochet:     return FLinearColor(1.f, .58f, .085f);
+		case EIcon::Shockwave:    return FLinearColor(1.f, .23f, .34f);
+		case EIcon::ApplyStatus:  return StatusColor(Effect.StatusTag);
+		case EIcon::Burst:        return FLinearColor(1.f, .13f, .54f);
+		case EIcon::GrantTrigger: return FLinearColor(.31f, .53f, 1.f);
+		default:                  return FLinearColor(.055f, .71f, 1.f);
 		}
 	}
 
 	// Draw the actual pattern in a 120-unit square. All wedges share one Canvas batch.
-	void DrawPattern(UCanvas& Surface, EIcon Kind, FVector2D Center, double Scale, const FLinearColor& Panel)
+	void DrawPattern(UCanvas& Surface, const FOrthogonalItemEffect& Effect, FVector2D Center, double Scale, const FLinearColor& Panel)
 	{
 		using V = FVector2D;
-		const FLinearColor Tint = MechanicColor(Kind);
+		const EIcon Kind = Effect.Kind;
+		const FLinearColor Tint = MechanicColor(Effect);
 		const FLinearColor Glow = FLinearColor::LerpUsingHSV(Panel, Tint, .42f);
 		const FLinearColor Light = FMath::Lerp(Tint, FLinearColor::White, .83f);
 		TArray<FCanvasUVTri> Mesh;
-		Mesh.Reserve(Kind == EIcon::Shockwave ? 360 : 110);
+		Mesh.Reserve(Kind == EIcon::Shockwave ? 360 : 120);
 		auto Tri = [&](V A, V B, V C, FLinearColor CA, FLinearColor CB, FLinearColor CC)
 		{
 			auto& T = Mesh.AddDefaulted_GetRef();
@@ -436,6 +543,28 @@ namespace
 			for (int32 I = 0; I < 4; ++I) Ray(O, V(0, 24).GetRotated(I * 90.), 5.);
 			Circle(O, 10., Light, Tint);
 			break;
+		case EIcon::ApplyStatus:
+			AddStatusGlyph(Mesh, Effect.StatusTag, Center, Scale);
+			break;
+		case EIcon::Burst:
+			for (int32 I = 0; I < 8; ++I)
+			{
+				const double Angle = I * 45. + 12.;
+				const V Tip = V(0, I % 2 ? 36 : 54).GetRotated(Angle);
+				for (double Side : { -1., 1. })
+				{
+					Tri(O, Tip, V(0, 19).GetRotated(Angle + Side * 22.5), Light, Tint, Tint);
+				}
+			}
+			Circle(O, 12., FLinearColor::White, Light);
+			break;
+		case EIcon::GrantTrigger:
+			Ring(O, 37., 3., Tint);
+			Tri(V(28, -54), V(-29, 8), V(7, -8), Light, Tint, Light);
+			Tri(V(-29, 8), V(7, -8), V(29, -8), Tint, Light, Tint);
+			Tri(V(-28, 54), V(29, -8), V(-7, 8), Light, Tint, Light);
+			Tri(V(29, -8), V(-7, 8), V(-29, 8), Tint, Light, Tint);
+			break;
 		}
 		Surface.K2_DrawTriangle(nullptr, MoveTemp(Mesh));
 	}
@@ -472,8 +601,8 @@ void AOrthogonalHUD::DrawReward()
 	for (int32 I = 0; I < Choices.Num(); ++I)
 	{
 		const auto& Item = *Choices[I];
-		const EIcon Kind = Item.Effects[0].Kind;
-		const FLinearColor Tint = MechanicColor(Kind);
+		const auto& Effect = Item.Effects[0];
+		const FLinearColor Tint = MechanicColor(Effect);
 		const int32 Key = I + 1;
 		const bool bHot = Hovered == Key;
 		const float X = RewardButtons[Key].Min.X;
@@ -483,7 +612,7 @@ void AOrthogonalHUD::DrawReward()
 		DrawRect(bHot ? Tint : Line, X, Top, W, H);
 		DrawRect(Panel, X + Border, Top + Border, W - 2 * Border, H - 2 * Border);
 		DrawRect(Tint, X, Top, W, 3 * S);
-		DrawPattern(*Canvas, Kind, FVector2D(Center, Top + 91 * S), S, Panel);
+		DrawPattern(*Canvas, Effect, FVector2D(Center, Top + 91 * S), S, Panel);
 
 		DrawRect(bHot ? Tint : Line, X + 17 * S, Top + 17 * S, 29 * S, 29 * S);
 		DrawLabel(FString::FromInt(Key), X + 31.5f * S, Top + 31 * S, TextSize, bHot ? Ink : Paper, true);

@@ -18,14 +18,16 @@ UE 5.9 斜俯视 3D 动作肉鸽。按 `Alt + P` 开始四波挑战。用 WASD �
 
 ## 当前设计
 
-**[v0.0.0.8 被动道具系统](Orthogonal-道具系统技术架构-v0.0.0.8.md)**　[五件道具](../Content/Combat/Items)均已接入实战。子弹优先穿透，无法穿透或撞墙时尝试弹射。分裂子弹继承剩余次数，分别消耗。震荡只伤害无遮挡的其他目标。
+**[v0.0.0.9 事件触发与状态](开发记录.md)**　[九件被动道具](../Content/Combat/Items)均已接入实战。余烬点燃敌人，毒刺施加可叠加的中毒。殉爆在击杀时引爆敌人。引信让敌人每次进入一种异常状态时也能触发击杀效果，刷新或叠层不重复触发。
+
+[原有弹道与构筑](Orthogonal-道具系统技术架构-v0.0.0.8.md)继续生效。子弹优先穿透，无法穿透或撞墙时尝试弹射。分裂子弹继承剩余次数，分别消耗。震荡只伤害无遮挡的其他目标。
 
 ### 在练习场调试构筑
 
 按 `Alt + P` 进入试玩，按键盘上 `Esc` 下方的波浪号键打开控制台，逐条执行以下命令。在输出日志中查看结果。
 
 ```text
-Orthogonal.Items seed 42
+Orthogonal.Items seed 151
 Orthogonal.Items list
 Orthogonal.Items add Multishot
 Orthogonal.Items add Pierce 2
@@ -34,9 +36,17 @@ Orthogonal.Items remove Pierce 1
 Orthogonal.Items clear
 ```
 
-以上组合每次射出 3 枚子弹，每枚 10.5 点伤害、额外穿透 2 个目标。移走一份后剩 1 次穿透。也可以添加 `Ricochet`、`Split`、`Shockwave`。调试增减不发放奖励收益。
+以上组合每次射出 3 枚子弹，每枚 10.5 点伤害、额外穿透 2 个目标。移走一份后剩 1 次穿透。也可以添加 `Ricochet`、`Split`、`Shockwave`、`Ember`、`Venom`、`Rupture`、`Fuse`。调试增减不发放奖励收益。
 
-开局执行 `Orthogonal.Items seed 42`，前三次分别选 `2`、`1`、`1`，可以复现穿透、弹射、分裂。种子只影响之后的抽取。`Orthogonal.Items debug` 开关命中诊断，`show` 查看当前构筑。
+在第一波清场前设置种子，前三波清场后都按 `1`，可复现以下构筑。种子只影响后续抽取。
+
+| 控制台命令 | 第一波 | 第二波 | 第三波 |
+| --- | --- | --- | --- |
+| `Orthogonal.Items seed 151` | 余烬 | 殉爆 | 引信 |
+| `Orthogonal.Items seed 562` | 毒刺 | 殉爆 | 引信 |
+| `Orthogonal.Items seed 91` | 穿透核心 | 弹性外壳 | 分裂核心 |
+
+`Orthogonal.Items debug` 开关命中诊断，`show` 查看当前构筑。
 
 ### 玩法设计文档
 
@@ -55,6 +65,8 @@ Orthogonal.Items clear
 | 穿透、破坏场景、击杀接力怎样串起来 | [主文档第 7 页](Orthogonal-游戏设计文档-v1.0.pdf#page=7) |
 | 开局和前三间房的道具机会 | [主文档第 13 页](Orthogonal-游戏设计文档-v1.0.pdf#page=13) |
 | 弹射、分裂、追踪与形态融合 | [补充册第 2–5 页](Orthogonal-第二阶段-道具与联动规则.pdf#page=2) |
+| 状态的叠加、取值与互动 | [主文档第 18 页](Orthogonal-游戏设计文档-v1.0.pdf#page=18) |
+| 连锁与循环 | [补充册第 6 页](Orthogonal-第二阶段-道具与联动规则.pdf#page=6) |
 | 伤害、状态和死亡的先后顺序 | [补充册第 7 页](Orthogonal-第二阶段-道具与联动规则.pdf#page=7) |
 | 条件改写、重复触发与攻速 | [补充册第 11–13 页](Orthogonal-第二阶段-道具与联动规则.pdf#page=11) |
 | 召唤物继承、融合与消亡收益 | [补充册第 14–16 页](Orthogonal-第二阶段-道具与联动规则.pdf#page=14) |

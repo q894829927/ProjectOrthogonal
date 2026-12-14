@@ -1,5 +1,48 @@
 #include "OrthogonalAttackPlan.h"
 
+namespace
+{
+	// Reachability, not path counts. Edges can form diamonds or cycles. None manufacture a fact.
+	void CompileTriggers(FOrthogonalAttackPlan& Plan)
+	{
+		using EEvent = EOrthogonalEvent;
+		constexpr int32 Size = int32(EEvent::Count);
+		static_assert(Size <= 32);
+		auto Bit = [](EEvent Event) { return 1u << uint32(Event); };
+		uint32 Eligible[Size];
+		for (int32 I = 0; I < Size; ++I) Eligible[I] = Bit(EEvent(I));
+		Eligible[int32(EEvent::ProjectileHit)] |= Bit(EEvent::Hit);
+		Eligible[int32(EEvent::AreaHit)] |= Bit(EEvent::Hit);
+		for (const auto& Source : Plan.Reactions)
+		{
+			const auto& Effect = Source.Effect;
+			if (Effect.Kind == EOrthogonalItemEffectKind::GrantTrigger)
+			{
+				Eligible[int32(Effect.Trigger)] |= Bit(Effect.Grants);
+			}
+		}
+		for (int32 Via = 0; Via < Size; ++Via)
+		{
+			for (uint32& Mask : Eligible)
+			{
+				if (Mask & Bit(EEvent(Via))) Mask |= Eligible[Via];
+			}
+		}
+		Plan.Listeners.SetNum(Size);
+		for (int32 I = 0; I < Plan.Reactions.Num(); ++I)
+		{
+			const auto& Effect = Plan.Reactions[I].Effect;
+			if (Effect.Kind == EOrthogonalItemEffectKind::GrantTrigger) continue;
+			for (int32 Fact = 0; Fact < Size; ++Fact)
+			{
+				// Status application needs an actual contact, just as a fork needs a carrier.
+				if (Effect.Kind == EOrthogonalItemEffectKind::ApplyStatus && Fact > int32(EEvent::Hit)) continue;
+				if (Eligible[Fact] & Bit(Effect.Trigger)) Plan.Listeners[Fact].Add(I);
+			}
+		}
+	}
+}
+
 bool FOrthogonalAttackPlan::TryBuild(TConstArrayView<FOrthogonalOwnedItem> Items, const FGameplayTagContainer& Tags,
 	FOrthogonalAttackPlan& OutPlan, FString& Error)
 {
@@ -71,8 +114,14 @@ bool FOrthogonalAttackPlan::TryBuild(TConstArrayView<FOrthogonalOwnedItem> Items
 		case EKind::Shockwave:
 			Next.OnProjectileHit.Add(Source);
 			break;
+		case EKind::ApplyStatus:
+		case EKind::Burst:
+		case EKind::GrantTrigger:
+			Next.Reactions.Add(Source);
+			break;
 		}
 	}
+	if (!Next.Reactions.IsEmpty()) CompileTriggers(Next);
 	OutPlan = MoveTemp(Next);
 	return true;
 }

@@ -35,7 +35,7 @@ static void Show(const AOrthogonalCharacter& Player, FOutputDevice& Out)
 		Player.GetShotInterval(), Plan.ProjectileCount, Plan.ProjectileDamage(Power),
 		Plan.YawOffset(0), Plan.YawOffset(Plan.ProjectileCount - 1));
 	if (!Inventory.LastContact.IsEmpty()) Out.Log(*Inventory.LastContact);
-	for (const auto* Group : { &Plan.Pierces, &Plan.Ricochets, &Plan.OnProjectileHit })
+	for (const auto* Group : { &Plan.Pierces, &Plan.Ricochets, &Plan.OnProjectileHit, &Plan.Reactions })
 	{
 		for (const auto& Source : *Group)
 		{

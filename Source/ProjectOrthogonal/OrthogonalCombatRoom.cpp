@@ -304,10 +304,12 @@ void AOrthogonalCombatRoom::DrawChoices()
 	};
 
 	const auto& PlayerTags = Target->GetCombat()->GetOwnedGameplayTags();
+	FGameplayTagContainer OfferTags = PlayerTags;
 	TMap<FName, int32> Counts;
 	for (const auto& Item : Target->GetInventory()->GetItems())
 	{
 		Counts.Add(Item.Definition->ItemId, Item.Count);
+		if (Item.Definition->IsActive(PlayerTags)) OfferTags.AppendTags(Item.Definition->GetMechanicTags());
 	}
 	TSet<FName> Seen;
 	TArray<FCandidate> Candidates;
@@ -322,7 +324,7 @@ void AOrthogonalCombatRoom::DrawChoices()
 			continue;
 		}
 		Seen.Add(Item->ItemId);
-		const float Weight = Item->GetOfferWeight(Counts.FindRef(Item->ItemId), PlayerTags);
+		const float Weight = Item->GetOfferWeight(Counts.FindRef(Item->ItemId), OfferTags);
 		if (Weight > 0.f) Candidates.Add({Item, Weight});
 	}
 	Candidates.Sort([](const FCandidate& A, const FCandidate& B)

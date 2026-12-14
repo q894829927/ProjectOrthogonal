@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/GameModeBase.h"
 #include "GameFramework/HUD.h"
+#include "GameplayTagContainer.h"
 #include "GenericPlatform/ICursor.h"
 #include "OrthogonalGameMode.generated.h"
 
@@ -38,8 +39,11 @@ private:
 	{
 		FVector Location;
 		double StartTime;
-		FString Text;
+		float Amount;
 		bool bPlayer;
+		TWeakObjectPtr<AActor> Target;
+		FGameplayTag Status;
+		FString Text;
 	};
 
 	void ShowDamage(const FOrthogonalHit& Hit);

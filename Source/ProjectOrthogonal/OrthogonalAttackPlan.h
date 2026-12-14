@@ -39,6 +39,14 @@ struct PROJECTORTHOGONAL_API FOrthogonalAttackPlan
 	TArray<FOrthogonalPlanEffect> Ricochets;
 	TArray<FOrthogonalPlanEffect> OnProjectileHit;
 
+	// Compile trigger inheritance once per build. A fact only visits its eligible effects.
+	TArray<FOrthogonalPlanEffect> Reactions;
+	TArray<TArray<int32>> Listeners;
+	TConstArrayView<int32> ListenersFor(EOrthogonalEvent Fact) const
+	{
+		return Listeners.IsEmpty() ? TConstArrayView<int32>() : MakeConstArrayView(Listeners[int32(Fact)]);
+	}
+
 	// Attack power is read from GAS at fire time, never cached in the inventory.
 	float ProjectileDamage(float AttackPower) const { return AttackPower * DamageMultiplier; }
 	float YawOffset(int32 Index) const { return (Index - (ProjectileCount - 1) * .5f) * AngleStepDegrees; }

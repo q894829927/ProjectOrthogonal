@@ -7,14 +7,23 @@
 #include "OrthogonalAbilitySystemComponent.generated.h"
 
 class UOrthogonalAttributeSet;
+struct FOrthogonalAttackPlan;
+struct FOrthogonalStatuses;
+struct FOrthogonalReactionQueue;
+enum class EOrthogonalEvent : uint8;
 
-enum class EOrthogonalAttackKind : uint8 { Direct, Projectile, Area };
+enum class EOrthogonalAttackKind : uint8 { Direct, Projectile, Area, Periodic };
 enum class EOrthogonalHitStatus : uint8 { Accepted, InvalidTarget, Protected, ApplyFailed };
 
 // The effect context holds live GAS references. The keys retain identity after an actor expires.
 struct FOrthogonalAttack
 {
 	FGameplayEffectContextHandle Context;
+	TSharedPtr<const FOrthogonalAttackPlan> Plan;
+	// Effect indices in this plan on the current instantaneous area path only.
+	TArray<int32> InstantBursts;
+	FGameplayTag StatusTag;
+	float CapturedPower = 0.f;
 	TObjectKey<AActor> Originator;
 	TObjectKey<AActor> Instigator;
 	TObjectKey<AActor> Causer;
@@ -55,6 +64,8 @@ struct FOrthogonalHit
 	uint64 DamageEventId = 0;
 	uint64 DeathEventId = 0;
 	uint64 KillEventId = 0;
+	FGameplayTagContainer BeforeStatuses;
+	FGameplayTagContainer FinalStatuses;
 	float HealthBefore = 0.f;
 	float HealthLost = 0.f;
 	float HealthAfter = 0.f;
@@ -67,6 +78,20 @@ struct FOrthogonalHitResult
 	bool bKilled = false;
 };
 
+// Synchronous fact view. A grant only broadens eligibility, never this record.
+struct FOrthogonalFact
+{
+	EOrthogonalEvent Type;
+	uint64 EventId;
+	uint64 ParentEventId;
+	const FOrthogonalAttack& Attack;
+	TWeakObjectPtr<AActor> Target;
+	FVector Point;
+	FGameplayTag Status;
+	int32 Stacks = 0;
+};
+
+DECLARE_MULTICAST_DELEGATE_OneParam(FOrthogonalFactEvent, const FOrthogonalFact&);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOrthogonalCombatEvent, const FOrthogonalHit&);
 
 UCLASS()
@@ -86,19 +111,29 @@ class PROJECTORTHOGONAL_API UOrthogonalAbilitySystemComponent : public UAbilityS
 public:
 	void InitializeCombatant(float StartingHealth, float StartingAttack, float HitProtectionSeconds = 0.f);
 	FOrthogonalAttack CaptureAttack(AActor& Causer) const;
-	FOrthogonalHitResult ReceiveHit(const FOrthogonalAttack& Attack, const FHitResult& Contact);
+	FOrthogonalHitResult ReceiveHit(const FOrthogonalAttack& Attack, const FHitResult& Contact,
+		FOrthogonalReactionQueue* Queue = nullptr);
+	void NotifyStatus(EOrthogonalEvent Event, const FOrthogonalAttack& Source, FGameplayTag Status, int32 Stacks);
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 	const UOrthogonalAttributeSet& GetStats() const { return *Stats; }
 	bool IsAlive() const;
 	bool IsDead() const { return LifeState == ELifeState::Dead; }
 	bool IsProtected() const;
 
+	FOrthogonalFactEvent OnFact;
 	FOrthogonalCombatEvent OnHit;
 	FOrthogonalCombatEvent OnDamageReceived;
 	FOrthogonalCombatEvent OnDeath;
 	FOrthogonalCombatEvent OnKill;
 
 private:
+	FOrthogonalHitResult ResolveHit(const FOrthogonalAttack& Attack, const FHitResult& Contact);
+	FVector GetReactionCenter() const;
+	void Dispatch(const FOrthogonalFact& Fact, const FGameplayTagContainer& StatusSnapshot);
+	TSharedPtr<FOrthogonalStatuses> Statuses;
+	FOrthogonalReactionQueue* ActiveQueue = nullptr;
+
 	UPROPERTY()
 	TObjectPtr<UOrthogonalAttributeSet> Stats;
 
