@@ -22,7 +22,7 @@ $build = 'E:\Unreal engine\UE_5.9\Engine\Build\BatchFiles\Build.bat'
 
 ## 版本与提交
 
-1. [DefaultGame.ini](Config/DefaultGame.ini) 中的 `ProjectVersion` 是游戏版本号，采用 `主版本.次版本.修订号`。修复递增修订号，新增可玩功能递增次版本并将修订号归零，重大里程碑单独确定主版本。设计稿版本独立。
+1. [DefaultGame.ini](Config/DefaultGame.ini) 中的 `ProjectVersion` 是游戏版本号，采用 `主版本.次版本.修订号.构建号`，从 `0.0.0.1` 起步。日常开发版本递增构建号，发布修复时递增修订号，新增可玩功能时递增次版本，重大里程碑单独确定主版本。任一位递增时，右侧各位归零。设计稿版本独立。
 2. 日常开发按独立改动提交。将实际行为、验证结果和遗留问题按日期写入开发记录，面向玩家的变化先记到[版本记录](docs/CHANGELOG.md)的“未发布”。仅改文档无需升版。
-3. 确定版本时，同一次提交更新 `ProjectVersion` 和带日期的版本记录。核对暂存差异、LFS 资产和相关验证结果后，给该提交加 `vX.Y.Z` 附注标签。保留已有标签。用 `git describe --tags --match 'v[0-9]*' --always --dirty` 查看开发进度。
+3. 确定版本时，同一次提交更新 `ProjectVersion` 和带日期的版本记录。核对暂存差异、LFS 资产和相关验证结果后，给该提交加 `vX.Y.Z.N` 附注标签。保留已有标签。用 `git describe --tags --match 'v[0-9]*.[0-9]*.[0-9]*.[0-9]*' --always --dirty` 查看开发进度。
 4. 按路径暂存，检查 `git diff --cached`。排除构建产物、缓存、本机配置和凭据。若 UE 将 Android File Server 的 `SecurityToken` 写回默认配置，先移到本机 `Config/UserEngine.ini` 的同名节。未经用户授权不推送远端。
