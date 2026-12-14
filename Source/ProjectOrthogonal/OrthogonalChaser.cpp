@@ -2,6 +2,7 @@
 
 #include "OrthogonalAbilitySystemComponent.h"
 #include "OrthogonalCharacter.h"
+#include "OrthogonalChaserData.h"
 #include "OrthogonalChaserVisual.h"
 #include "OrthogonalGroundRing.h"
 #include "OrthogonalHitDetection.h"
@@ -49,11 +50,22 @@ UAbilitySystemComponent* AOrthogonalChaser::GetAbilitySystemComponent() const
 	return AbilitySystem;
 }
 
+void AOrthogonalChaser::Configure(UOrthogonalChaserData* InData, int32 SpawnIndex)
+{
+	Data = InData;
+	PreferredSide = SpawnIndex % 2 == 0 ? 1.f : -1.f;
+	RecoveryDelay = .04f * (SpawnIndex % 4);
+}
+
 void AOrthogonalChaser::BeginPlay()
 {
 	Super::BeginPlay();
-	AbilitySystem->InitializeCombatant(StartingHealth, AttackPower);
-	WarningRing->Configure(StrikeRadius, false);
+	if (!Data)
+	{
+		Data = GetDefault<UOrthogonalChaserData>();
+	}
+	AbilitySystem->InitializeCombatant(Data->StartingHealth, Data->AttackPower);
+	WarningRing->Configure(Data->StrikeRadius, false);
 	AbilitySystem->OnDamageReceived.AddWeakLambda(this, [this](const FOrthogonalHit&)
 	{
 		Eye->SetMaterial(0, FlashMaterial);
@@ -65,15 +77,32 @@ void AOrthogonalChaser::BeginPlay()
 
 void AOrthogonalChaser::EndPlay(const EEndPlayReason::Type Reason)
 {
-	SetPassThrough(false);
+	SetTarget(nullptr);
 	Super::EndPlay(Reason);
 }
 
 void AOrthogonalChaser::SetTarget(AOrthogonalCharacter* Player)
 {
+	if (Target.Get() == Player)
+	{
+		return;
+	}
 	SetPassThrough(false);
+	if (AOrthogonalCharacter* Previous = Target.Get())
+	{
+		Previous->GetCombat()->OnDamageReceived.Remove(TargetDamageHandle);
+	}
 	Target = Player;
 	Phase = EPhase::Pursue;
+	if (Player)
+	{
+		// Grant the escape immediately, including for chasers that already ticked this frame.
+		TargetDamageHandle = Player->GetCombat()->OnDamageReceived.AddWeakLambda(this, [this](const FOrthogonalHit&)
+		{
+			SetPassThrough(Target->GetCombat()->IsProtected());
+		});
+		SetPassThrough(Player->GetCombat()->IsProtected());
+	}
 }
 
 void AOrthogonalChaser::SetPassThrough(bool bEnabled)
@@ -91,6 +120,57 @@ void AOrthogonalChaser::SetPassThrough(bool bEnabled)
 	bPassingThrough = bEnabled;
 }
 
+AOrthogonalChaser::FCrowd AOrthogonalChaser::ReadCrowd(const FVector& Direction, bool bInRange)
+{
+	// At melee range also see attackers on the far side of the player.
+	const float Diameter = Body->GetScaledCapsuleRadius() * 2.f;
+	const float Spacing = Diameter * 1.8f;
+	const float Radius = bInRange ? FMath::Max(Spacing, Data->StrikeRadius * 2.f) : Spacing;
+	Neighbors.Reset();
+	GetWorld()->OverlapMultiByObjectType(Neighbors, GetActorLocation(), FQuat::Identity,
+		FCollisionObjectQueryParams(ECC_Pawn), FCollisionShape::MakeSphere(Radius),
+		FCollisionQueryParams(SCENE_QUERY_STAT(ChaserCrowd), false, this));
+
+	FCrowd Crowd;
+	const FVector Right(-Direction.Y, Direction.X, 0.);
+	int32 Warnings = 0;
+	for (const FOverlapResult& Overlap : Neighbors)
+	{
+		const auto* Other = Cast<AOrthogonalChaser>(Overlap.GetActor());
+		if (!Other)
+		{
+			continue;
+		}
+		if (bInRange && Other->Target == Target && Other->IsWindingUp())
+		{
+			// Leave at least half a warning between starts. Never shorten the warning itself.
+			++Warnings;
+			if (Warnings >= 2 || Other->TimeLeft > Other->Data->WindupTime * .5f)
+			{
+				Crowd.bCanWindUp = false;
+			}
+		}
+
+		const FVector Offset = Other->GetActorLocation() - GetActorLocation();
+		const float Gap = Offset.Size2D();
+		if (Gap >= Spacing)
+		{
+			continue;
+		}
+		const float Weight = FMath::Min(1.f, (Spacing - Gap) / (Spacing - Diameter));
+		Crowd.PushResistance += Weight;
+		// Step into the open flank. A directly trailing ally must not steer the leader.
+		if (FVector::DotProduct(Offset, Direction) > -Diameter * .5f)
+		{
+			const double Lateral = FVector::DotProduct(Offset, Right);
+			const float Turn = FMath::Abs(Lateral) < 3. ? PreferredSide : -FMath::Sign(Lateral);
+			Crowd.SideStep += Weight * Turn;
+		}
+	}
+	Crowd.SideStep = FMath::Clamp(Crowd.SideStep, -1.f, 1.f);
+	return Crowd;
+}
+
 bool AOrthogonalChaser::CanReachPlayer() const
 {
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(ChaserStrike), false, this);
@@ -102,7 +182,7 @@ void AOrthogonalChaser::Strike()
 {
 	AOrthogonalCharacter* Player = Target.Get();
 	const FVector Offset = Player->GetActorLocation() - GetActorLocation();
-	if (Offset.SizeSquared2D() > FMath::Square(StrikeRadius) || !CanReachPlayer())
+	if (Offset.SizeSquared2D() > FMath::Square(Data->StrikeRadius) || !CanReachPlayer())
 	{
 		return;
 	}
@@ -111,7 +191,6 @@ void AOrthogonalChaser::Strike()
 	const FVector Point = Player->GetActorLocation() + Normal * Player->GetCapsuleComponent()->GetScaledCapsuleRadius();
 	const FHitResult Hit(Player, Player->GetCapsuleComponent(), Point, Normal);
 	Player->GetCombat()->ReceiveHit(AbilitySystem->CaptureAttack(*this), Hit);
-	SetPassThrough(Player->GetCombat()->IsProtected());
 }
 
 void AOrthogonalChaser::MoveAlongFloor(const FVector& Delta)
@@ -126,7 +205,8 @@ void AOrthogonalChaser::MoveAlongFloor(const FVector& Delta)
 	// The practice room has isolated round obstacles. Follow the shorter tangent;
 	// a head-on approach still needs a definite side to avoid stalling.
 	FVector Tangent(-Hit.Normal.Y, Hit.Normal.X, 0.);
-	if (FVector::DotProduct(Tangent, Delta) < -UE_KINDA_SMALL_NUMBER)
+	const double Along = FVector::DotProduct(Tangent, Delta);
+	if (Along < -UE_KINDA_SMALL_NUMBER || (FMath::IsNearlyZero(Along) && PreferredSide < 0.f))
 	{
 		Tangent *= -1.;
 	}
@@ -174,17 +254,20 @@ void AOrthogonalChaser::Tick(float DeltaSeconds)
 		if (TimeLeft <= 0.f)
 		{
 			Phase = EPhase::Recover;
-			TimeLeft = RecoveryTime;
+			TimeLeft = Data->RecoveryTime + RecoveryDelay;
 			Strike();
 		}
 		return;
 	}
 
-	// A small enemy gives ground to deliberate forward movement.
 	const float Pressure = FVector::DotProduct(Player->GetLastMovementInputVector(), -Direction);
-	if (!bPassingThrough && Distance < Separation + 4.f && Pressure > 0.f)
+	const bool bPushed = !bPassingThrough && Distance < Separation + 4.f && Pressure > 0.f;
+	const bool bInRange = Distance <= Data->StrikeRadius * .78f;
+	const FCrowd Crowd = (Phase == EPhase::Pursue || bPushed) ? ReadCrowd(Direction, bInRange) : FCrowd{};
+	const float Step = Data->MoveSpeed * DeltaSeconds;
+	if (bPushed)
 	{
-		MoveAlongFloor(-Direction * (Pressure * MoveSpeed * DeltaSeconds));
+		MoveAlongFloor(-Direction * (Pressure * Step / Crowd.PushResistance));
 	}
 	if (Phase == EPhase::Recover)
 	{
@@ -197,22 +280,30 @@ void AOrthogonalChaser::Tick(float DeltaSeconds)
 	}
 
 	SetActorRotation(Direction.Rotation());
-	const float StartRange = StrikeRadius * .78f;
-	if (Distance <= StartRange && CanReachPlayer())
+	const bool bCanAdvance = !bPushed && !bSeparating;
+	const FVector Side = FVector(-Direction.Y, Direction.X, 0.) * Crowd.SideStep;
+	if (bInRange && CanReachPlayer())
 	{
-		Phase = EPhase::Windup;
-		TimeLeft = WindupTime;
+		if (Crowd.bCanWindUp)
+		{
+			Phase = EPhase::Windup;
+			TimeLeft = Data->WindupTime;
+			WarningRing->ShowStrike(0.f, 0.f);
+		}
+		else if (bCanAdvance && !Side.IsNearlyZero())
+		{
+			MoveAlongFloor(Side * (.5f * Step));
+		}
 	}
-	else if (!bSeparating)
+	else if (bCanAdvance)
 	{
-		MoveAlongFloor(Direction * FMath::Min(Distance, MoveSpeed * DeltaSeconds));
+		MoveAlongFloor((Direction + Side).GetSafeNormal() * FMath::Min(Distance, Step));
 	}
 }
 
 void AOrthogonalChaser::OnDefeated()
 {
-	SetPassThrough(false);
-	Phase = EPhase::Pursue;
+	SetTarget(nullptr);
 	SetActorEnableCollision(false);
 	WarningRing->SetVisibility(false);
 	SetLifeSpan(DefeatDuration);
@@ -231,8 +322,8 @@ void AOrthogonalChaser::UpdateVisuals()
 		Eye->SetMaterial(0, EyeMaterial);
 		FlashUntil = 0.;
 	}
-	const float Charge = IsWindingUp() ? 1.f - TimeLeft / WindupTime : 0.f;
-	const float Flash = Phase == EPhase::Recover ? FMath::Max(0.f, 1.f - (RecoveryTime - TimeLeft) / .16f) : 0.f;
+	const float Charge = IsWindingUp() ? 1.f - TimeLeft / Data->WindupTime : 0.f;
+	const float Flash = Phase == EPhase::Recover ? FMath::Max(0.f, 1.f - (Data->RecoveryTime + RecoveryDelay - TimeLeft) / .16f) : 0.f;
 	if (IsWindingUp() || Flash > 0.f)
 	{
 		WarningRing->ShowStrike(Charge, Flash);

@@ -31,3 +31,13 @@ void UOrthogonalGroundRing::ShowStrike(float Charge, float Impact)
 	RingMaterial->SetScalarParameterValue(TEXT("Charge"), Charge);
 	RingMaterial->SetScalarParameterValue(TEXT("Impact"), Impact);
 }
+
+void UOrthogonalGroundRing::ShowSpawn(float Progress)
+{
+	if (!IsVisible())
+	{
+		RingMaterial->SetScalarParameterValue(TEXT("Spawn"), 1.f);
+		SetVisibility(true);
+	}
+	RingMaterial->SetScalarParameterValue(TEXT("Charge"), Progress);
+}

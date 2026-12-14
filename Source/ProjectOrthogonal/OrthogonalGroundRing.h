@@ -14,6 +14,7 @@ public:
 	UOrthogonalGroundRing();
 	void Configure(float Radius, bool bProtection);
 	void ShowStrike(float Charge, float Impact);
+	void ShowSpawn(float Progress);
 
 private:
 	UPROPERTY()

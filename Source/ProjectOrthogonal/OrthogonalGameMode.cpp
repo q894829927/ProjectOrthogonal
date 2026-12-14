@@ -2,6 +2,7 @@
 
 #include "OrthogonalCharacter.h"
 #include "OrthogonalChaser.h"
+#include "OrthogonalCombatRoom.h"
 #include "OrthogonalAbilitySystemComponent.h"
 #include "OrthogonalAttributeSet.h"
 #include "OrthogonalTrainingTarget.h"
@@ -33,15 +34,24 @@ void AOrthogonalHUD::BeginPlay()
 	{
 		Player->GetCombat()->OnDamageReceived.AddUObject(this, &AOrthogonalHUD::ShowDamage);
 	}
-	TActorIterator<AOrthogonalChaser> Enemy(GetWorld());
-	if (Enemy)
+	TActorIterator<AOrthogonalCombatRoom> Encounter(GetWorld());
+	if (Encounter)
 	{
-		Chaser = *Enemy;
-		auto* ASC = CastChecked<UOrthogonalAbilitySystemComponent>(Enemy->GetAbilitySystemComponent());
-		Targets.Add(ASC);
-		ASC->OnDamageReceived.AddUObject(this, &AOrthogonalHUD::ShowDamage);
-		ASC->OnDeath.AddWeakLambda(this, [this](const FOrthogonalHit&) { bChaserDefeated = true; });
+		Room = *Encounter;
+		Room->OnEnemySpawned.AddUObject(this, &AOrthogonalHUD::TrackEnemy);
+		for (const auto& Enemy : Room->GetEnemies())
+		{
+			TrackEnemy(*Enemy.Get());
+		}
 	}
+}
+
+void AOrthogonalHUD::TrackEnemy(AOrthogonalChaser& Enemy)
+{
+	auto* ASC = CastChecked<UOrthogonalAbilitySystemComponent>(Enemy.GetAbilitySystemComponent());
+	Targets.Add(ASC);
+	ASC->OnDamageReceived.AddUObject(this, &AOrthogonalHUD::ShowDamage);
+	ASC->OnDeath.AddWeakLambda(this, [this, ASC](const FOrthogonalHit&) { Targets.RemoveSingleSwap(ASC); });
 }
 
 void AOrthogonalHUD::ShowDamage(const FOrthogonalHit& Hit)
@@ -57,6 +67,7 @@ void AOrthogonalHUD::DrawCombatFeedback(float Unit)
 {
 	const FLinearColor Ink(.005f, .012f, .021f, .95f);
 	UFont* Font = GEngine->GetMediumFont();
+	const bool bCrowded = Room.IsValid() && Room->GetRemainingCount() > 1;
 	for (const auto& Target : Targets)
 	{
 		const auto* ASC = Target.Get();
@@ -65,15 +76,25 @@ void AOrthogonalHUD::DrawCombatFeedback(float Unit)
 			continue;
 		}
 		const UOrthogonalAttributeSet& Stats = ASC->GetStats();
-		const bool bEnemy = ASC->GetOwner() == Chaser.Get();
+		const bool bEnemy = ASC->GetOwner()->IsA<AOrthogonalChaser>();
+		// The back row of spawn sites projects onto the targets' labels at this camera pitch.
+		if (bCrowded && !bEnemy && Stats.GetHealth() >= Stats.GetMaxHealth())
+		{
+			continue;
+		}
 		const FVector Top = Project(ASC->GetOwner()->GetActorLocation() + FVector(0, 0, bEnemy ? 125 : 260));
-		const float Width = (bEnemy ? 72.f : 92.f) * Unit;
+		const float Width = (bCrowded ? 48.f : (bEnemy ? 72.f : 92.f)) * Unit;
+		const float Height = (bCrowded ? 4.f : 6.f) * Unit;
 		const float Left = Top.X - Width * .5f;
 		const float Y = Top.Y - 9.f * Unit;
-		DrawRect(Ink, Left - 2 * Unit, Y - 2 * Unit, Width + 4 * Unit, 10 * Unit);
-		DrawRect(FLinearColor(.11f, .15f, .18f), Left, Y, Width, 6 * Unit);
+		DrawRect(Ink, Left - 2 * Unit, Y - 2 * Unit, Width + 4 * Unit, Height + 4 * Unit);
+		DrawRect(FLinearColor(.11f, .15f, .18f), Left, Y, Width, Height);
 		const FLinearColor Fill = bEnemy ? FLinearColor(1.f, .07f, .045f) : FLinearColor(1.f, .48f, .06f);
-		DrawRect(Fill, Left, Y, Width * Stats.GetHealth() / Stats.GetMaxHealth(), 6 * Unit);
+		DrawRect(Fill, Left, Y, Width * Stats.GetHealth() / Stats.GetMaxHealth(), Height);
+		if (bCrowded)
+		{
+			continue;
+		}
 		const FString Label = FString::Printf(TEXT("%.0f / %.0f"), Stats.GetHealth(), Stats.GetMaxHealth());
 		float W, H;
 		GetTextSize(Label, W, H, Font, Unit);
@@ -133,10 +154,48 @@ void AOrthogonalHUD::DrawPlayerStatus(float Unit, const UOrthogonalAbilitySystem
 	const FString Health = FString::Printf(TEXT("%.0f / %.0f"), Stats.GetHealth(), Stats.GetMaxHealth());
 	DrawText(Health, FLinearColor::White, X + 155 * Unit, Y + 7 * Unit, GEngine->GetMediumFont(), 1.1f * Unit);
 
-	if (bChaserDefeated)
+	DrawWaveStatus(Unit);
+}
+
+void AOrthogonalHUD::DrawWaveStatus(float Unit)
+{
+	const auto* Encounter = Room.Get();
+	if (!Encounter)
 	{
-		DrawRect(Ink, Canvas->SizeX * .5f - 124 * Unit, Y, 248 * Unit, 33 * Unit);
-		DrawCentered(TEXT("追击者已击破    按 R 再战"), Y + 16.f * Unit, 12 * Unit, FLinearColor::White);
+		return;
+	}
+	const int32 Wave = Encounter->GetWaveNumber();
+	const int32 Total = Encounter->GetWaveCount();
+	FString Label;
+	FLinearColor Accent(.11f, .87f, 1.f);
+	switch (Encounter->GetPhase())
+	{
+	case EOrthogonalRoomPhase::Warning:
+		Label = FString::Printf(TEXT("第 %d / %d 波     敌人来袭  × %d"), Wave, Total, Encounter->GetRemainingCount());
+		Accent = FLinearColor(.66f, .4f, 1.f);
+		break;
+	case EOrthogonalRoomPhase::Fighting:
+		Label = FString::Printf(TEXT("第 %d / %d 波     剩余 %d"), Wave, Total, Encounter->GetRemainingCount());
+		break;
+	case EOrthogonalRoomPhase::Intermission:
+		Label = FString::Printf(TEXT("第 %d 波已清空     准备下一波"), Wave);
+		break;
+	case EOrthogonalRoomPhase::Victory:
+		Label = TEXT("挑战成功     按 R 再战");
+		Accent = FLinearColor(1.f, .64f, .13f);
+		break;
+	default:
+		return;
+	}
+	const float Y = Canvas->SizeX < 780 * Unit ? 18 * Unit : Canvas->SizeY - 52 * Unit;
+	const float Left = Canvas->SizeX * .5f - 126 * Unit;
+	DrawRect(FLinearColor(.004f, .011f, .022f, .94f), Left, Y, 252 * Unit, 33 * Unit);
+	DrawCentered(Label, Y + 15 * Unit, 12 * Unit, FLinearColor::White);
+	const float Segment = 252 * Unit / Total;
+	for (int32 Index = 0; Index < Total; ++Index)
+	{
+		DrawRect(Index < Wave ? Accent : FLinearColor(.075f, .12f, .16f),
+			Left + Index * Segment, Y + 31 * Unit, Segment - 2 * Unit, 2 * Unit);
 	}
 }
 

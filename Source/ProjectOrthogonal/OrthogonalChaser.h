@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "AbilitySystemInterface.h"
+#include "Engine/OverlapResult.h"
 #include "GameFramework/Actor.h"
 #include "OrthogonalChaser.generated.h"
 
@@ -9,6 +10,7 @@ class AOrthogonalCharacter;
 class UCapsuleComponent;
 class UMaterialInterface;
 class UOrthogonalAbilitySystemComponent;
+class UOrthogonalChaserData;
 class UOrthogonalGroundRing;
 class UStaticMeshComponent;
 
@@ -22,6 +24,7 @@ public:
 	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
 	virtual void Tick(float DeltaSeconds) override;
 
+	void Configure(UOrthogonalChaserData* InData, int32 SpawnIndex);
 	void SetTarget(AOrthogonalCharacter* Player);
 	bool IsWindingUp() const { return Phase == EPhase::Windup; }
 
@@ -32,6 +35,14 @@ protected:
 private:
 	enum class EPhase : uint8 { Pursue, Windup, Recover };
 
+	struct FCrowd
+	{
+		float SideStep = 0.f;
+		float PushResistance = 1.f;
+		bool bCanWindUp = true;
+	};
+
+	FCrowd ReadCrowd(const FVector& Direction, bool bInRange);
 	bool CanReachPlayer() const;
 	void Strike();
 	void MoveAlongFloor(const FVector& Delta);
@@ -60,25 +71,14 @@ private:
 	UPROPERTY()
 	TObjectPtr<UMaterialInterface> FlashMaterial;
 
-	UPROPERTY(EditAnywhere, Category="Combat", meta=(ClampMin="1"))
-	float StartingHealth = 60.f;
-
-	UPROPERTY(EditAnywhere, Category="Combat", meta=(ClampMin="0"))
-	float AttackPower = 15.f;
-
-	UPROPERTY(EditAnywhere, Category="Combat", meta=(ClampMin="1", Units="cm/s"))
-	float MoveSpeed = 220.f;
-
-	UPROPERTY(EditAnywhere, Category="Combat", meta=(ClampMin="1", Units="cm"))
-	float StrikeRadius = 155.f;
-
-	UPROPERTY(EditAnywhere, Category="Combat", meta=(ClampMin="0.05", Units="s"))
-	float WindupTime = .6f;
-
-	UPROPERTY(EditAnywhere, Category="Combat", meta=(ClampMin="0.05", Units="s"))
-	float RecoveryTime = .85f;
+	UPROPERTY(Transient)
+	TObjectPtr<const UOrthogonalChaserData> Data;
 
 	TWeakObjectPtr<AOrthogonalCharacter> Target;
+	FDelegateHandle TargetDamageHandle;
+	TArray<FOverlapResult> Neighbors;
+	float PreferredSide = 1.f;
+	float RecoveryDelay = 0.f;
 	EPhase Phase = EPhase::Pursue;
 	float TimeLeft = 0.f;
 	double FlashUntil = 0.;

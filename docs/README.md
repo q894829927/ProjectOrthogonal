@@ -1,10 +1,12 @@
 # Project Orthogonal 项目文档
 
-UE 5.9 斜俯视 3D 动作肉鸽。按 `Alt + P` 开始试玩。用 WASD 移动、鼠标瞄准、按住左键连射。右侧的机械追击者会主动靠近，橙色内圈追上红色外圈前走出范围即可躲避。命中 4 发可击破它，按 `R` 重新挑战。
+UE 5.9 斜俯视 3D 动作肉鸽。按 `Alt + P` 开始四波挑战。用 WASD 移动、鼠标瞄准、按住左键连射，按 `R` 从第一波重新开始。
 
-击破追击者后可继续练习。从左到右的三个训练靶分别需要命中 3、7、20 发。
+紫色标记提示追击者即将出现的位置。橙色内圈追上红色外圈前走出范围即可躲避。脚下亮起青色保护圈时，可以穿过小怪脱困。
 
-[追击者攻击预警](images/Orthogonal-追击者.png) · [训练靶实机截图](images/Orthogonal-GAS-训练靶.png) · [侧向擦边命中](images/Orthogonal-受击边缘.png)
+四波依次有 1、3、6、10 只追击者，每只需命中 4 发。波间不回血。训练靶不计入清场，通关后可留下练习，从左到右分别需命中 3、7、20 发。
+
+[第四波实机截图](images/Orthogonal-四波挑战.png) · [群体脱困](images/Orthogonal-群体脱困.png) · [追击者攻击预警](images/Orthogonal-追击者.png) · [训练靶实机截图](images/Orthogonal-GAS-训练靶.png) · [侧向擦边命中](images/Orthogonal-受击边缘.png)
 
 [打开工程](../ProjectOrthogonal.uproject) · [查看操作、参数与开发记录](开发记录.md) · [四向命中实测](images/Orthogonal-练习场四向命中.png) · [初版实机截图](images/Orthogonal-Manny-实机预览.png)
 
