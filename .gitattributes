@@ -1,0 +1,19 @@
+* text=auto
+*.h text eol=crlf
+*.cpp text eol=crlf
+*.cs text eol=crlf
+*.ini text eol=crlf
+*.uproject text eol=crlf
+*.md text eol=lf
+.gitattributes text eol=lf
+.gitignore text eol=lf
+
+# UE 二进制包
+*.uasset filter=lfs diff=lfs merge=lfs -text
+*.umap filter=lfs diff=lfs merge=lfs -text
+
+# 小型文档和实机截图直接保存在 Git 中
+*.docx binary
+*.xlsx binary
+*.pdf binary
+*.png binary

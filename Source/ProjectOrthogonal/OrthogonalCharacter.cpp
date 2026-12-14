@@ -1,0 +1,174 @@
+#include "OrthogonalCharacter.h"
+
+#include "OrthogonalBolt.h"
+#include "Animation/AnimInstance.h"
+#include "Camera/CameraTypes.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/LocalPlayer.h"
+#include "Engine/SkeletalMesh.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+#include "EnhancedInputComponent.h"
+#include "EnhancedInputSubsystems.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "InputAction.h"
+#include "InputMappingContext.h"
+#include "Kismet/GameplayStatics.h"
+#include "Materials/MaterialInterface.h"
+#include "Sound/SoundBase.h"
+#include "UObject/ConstructorHelpers.h"
+
+AOrthogonalCharacter::AOrthogonalCharacter()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	bUseControllerRotationYaw = false;
+	GetCapsuleComponent()->InitCapsuleSize(40.f, 96.f);
+	UCharacterMovementComponent* Movement = GetCharacterMovement();
+	Movement->bOrientRotationToMovement = false;
+	Movement->MaxWalkSpeed = 480.f;
+	Movement->MaxAcceleration = 5500.f;
+	Movement->BrakingDecelerationWalking = 5800.f;
+
+	static ConstructorHelpers::FObjectFinder<USkeletalMesh> Manny(
+		TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple"));
+	GetMesh()->SetSkeletalMeshAsset(Manny.Object);
+	GetMesh()->SetRelativeLocationAndRotation(FVector(0, 0, -96), FRotator(0, -90, 0));
+	GetMesh()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	static ConstructorHelpers::FClassFinder<UAnimInstance> AnimBP(TEXT("/Game/Player/ABP_Manny"));
+	GetMesh()->SetAnimInstanceClass(AnimBP.Class);
+
+	FocusOrb = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("FocusOrb"));
+	FocusOrb->SetupAttachment(RootComponent);
+	FocusOrb->SetRelativeLocation(FVector(54, 0, 49));
+	FocusOrb->SetRelativeScale3D(FVector(.13));
+	FocusOrb->SetCastShadow(false);
+	FocusOrb->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Sphere(TEXT("/Engine/BasicShapes/Sphere"));
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Glow(TEXT("/Game/Prototype/Materials/M_Arc"));
+	FocusOrb->SetStaticMesh(Sphere.Object);
+	FocusOrb->SetMaterial(0, Glow.Object);
+	BoltClass = AOrthogonalBolt::StaticClass();
+
+	static ConstructorHelpers::FObjectFinder<USoundBase> Pulse(TEXT("/Game/Prototype/Audio/S_Pulse"));
+	static ConstructorHelpers::FObjectFinder<UInputMappingContext> Mapping(TEXT("/Game/Input/IMC_Player"));
+	static ConstructorHelpers::FObjectFinder<UInputAction> MoveKey(TEXT("/Game/Input/IA_Move"));
+	static ConstructorHelpers::FObjectFinder<UInputAction> FireKey(TEXT("/Game/Input/IA_Fire"));
+	PulseSound = Pulse.Object;
+	PlayerMapping = Mapping.Object;
+	MoveAction = MoveKey.Object;
+	FireAction = FireKey.Object;
+}
+
+void AOrthogonalCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
+{
+	Super::SetupPlayerInputComponent(PlayerInputComponent);
+	APlayerController* Player = CastChecked<APlayerController>(GetController());
+	auto* Inputs = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(Player->GetLocalPlayer());
+	Inputs->AddMappingContext(PlayerMapping, 0);
+
+	auto* Enhanced = CastChecked<UEnhancedInputComponent>(PlayerInputComponent);
+	Enhanced->BindAction(MoveAction, ETriggerEvent::Triggered, this, &AOrthogonalCharacter::Move);
+	Enhanced->BindAction(FireAction, ETriggerEvent::Started, this, &AOrthogonalCharacter::SetFiring);
+	Enhanced->BindAction(FireAction, ETriggerEvent::Completed, this, &AOrthogonalCharacter::SetFiring);
+	Enhanced->BindAction(FireAction, ETriggerEvent::Canceled, this, &AOrthogonalCharacter::SetFiring);
+
+	Player->DefaultMouseCursor = EMouseCursor::None;
+	Player->CurrentMouseCursor = EMouseCursor::None;
+	Player->SetShowMouseCursor(true);
+	Player->SetInputMode(FInputModeGameAndUI().SetHideCursorDuringCapture(false)
+		.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock));
+}
+
+void AOrthogonalCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& View)
+{
+	// Keep the full practice room in frame on both wide and narrow viewports.
+	constexpr float Distance = 3800.f;
+	float Aspect = 16.f / 9.f;
+	if (const auto* Player = Cast<APlayerController>(GetController()))
+	{
+		int32 Width, Height;
+		Player->GetViewportSize(Width, Height);
+		if (Height > 0 && Width > 0)
+		{
+			Aspect = float(Width) / Height;
+		}
+	}
+	View.Rotation = FRotator(-54, 0, 0);
+	View.Location = FVector(-55, 0, 0) - View.Rotation.Vector() * Distance;
+	View.AspectRatioAxisConstraint = AspectRatio_MaintainXFOV;
+	View.bConstrainAspectRatio = false;
+	View.FOV = FMath::RadiansToDegrees(2.f * FMath::Atan(FMath::Max(1235.f, 715.f * Aspect) / Distance));
+	View.PostProcessBlendWeight = 1.f;
+	auto& Post = View.PostProcessSettings;
+	Post.bOverride_AutoExposureMethod = true;
+	Post.AutoExposureMethod = AEM_Manual;
+	Post.bOverride_AutoExposureApplyPhysicalCameraExposure = true;
+	Post.AutoExposureApplyPhysicalCameraExposure = false;
+	Post.bOverride_AutoExposureBias = true;
+	Post.AutoExposureBias = 0.f;
+	Post.bOverride_MotionBlurAmount = true;
+	Post.MotionBlurAmount = 0.f;
+}
+
+void AOrthogonalCharacter::Move(const FInputActionValue& Value)
+{
+	const FVector2D Input = Value.Get<FVector2D>();
+	AddMovementInput(FVector(Input.Y, Input.X, 0).GetClampedToMaxSize(1.0));
+}
+
+void AOrthogonalCharacter::SetFiring(const FInputActionValue& Value)
+{
+	bFiring = Value.Get<bool>();
+}
+
+void AOrthogonalCharacter::AimAtCursor(APlayerController& Player)
+{
+	FVector Eye, Ray;
+	if (!Player.DeprojectMousePositionToWorld(Eye, Ray) || Ray.Z >= -UE_SMALL_NUMBER)
+	{
+		return;
+	}
+
+	// The reticle and bolt share a height plane. Floor geometry never bends the shot.
+	const double PlaneZ = FocusOrb->GetComponentLocation().Z;
+	const FVector Aim = Eye + Ray * ((PlaneZ - Eye.Z) / Ray.Z) - GetActorLocation();
+	if (Aim.SizeSquared2D() > FMath::Square(5.0))
+	{
+		SetActorRotation(FRotator(0, Aim.Rotation().Yaw, 0));
+	}
+}
+
+void AOrthogonalCharacter::Shoot()
+{
+	FActorSpawnParameters Params;
+	Params.Owner = this;
+	Params.Instigator = this;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	const FVector Origin = GetActorLocation() + FVector::UpVector * FocusOrb->GetRelativeLocation().Z;
+	auto* Bolt = GetWorld()->SpawnActor<AOrthogonalBolt>(BoltClass, Origin, GetActorRotation(), Params);
+	Bolt->MoveToHands(FocusOrb->GetComponentLocation());
+	UGameplayStatics::PlaySound2D(this, PulseSound, .34f, FMath::FRandRange(.96f, 1.04f));
+}
+
+void AOrthogonalCharacter::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	if (auto* Player = Cast<APlayerController>(GetController()))
+	{
+		AimAtCursor(*Player);
+	}
+	TimeUntilShot -= DeltaSeconds;
+	if (bFiring && TimeUntilShot <= 0.f)
+	{
+		Shoot();
+		TimeUntilShot = FMath::Max(0.f, TimeUntilShot + ShotInterval);
+	}
+	else if (!bFiring)
+	{
+		TimeUntilShot = FMath::Max(TimeUntilShot, 0.f);
+	}
+	FocusOrb->SetRelativeScale3D(FVector(.13f + .10f * FMath::Clamp(TimeUntilShot / ShotInterval, 0.f, 1.f)));
+}

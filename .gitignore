@@ -1,0 +1,31 @@
+# Unreal Editor 和编译器生成的文件
+/Binaries/
+/DerivedDataCache/
+/Intermediate/
+/Saved/
+/Plugins/**/Binaries/
+/Plugins/**/Intermediate/
+/Content/Developers/
+
+# 本地编辑器和 IDE 工作区
+/.vs/
+/.vscode/
+/.idea/
+/*.sln
+/*.slnx
+/*.code-workspace
+*.suo
+*.VC.db
+*.VC.opendb
+*.user
+
+# 本机设置与凭据
+/Config/User*.ini
+.env
+.env.*
+!.env.example
+
+# 临时文件
+~$*
+.DS_Store
+Thumbs.db
