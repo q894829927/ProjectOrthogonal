@@ -21,10 +21,15 @@ class PROJECTORTHOGONAL_API AOrthogonalCharacter : public ACharacter, public IAb
 {
 	GENERATED_BODY()
 
+	friend class FOrthogonalFlightProfileTest;
+	friend class FOrthogonalFlightTest;
+
 public:
 	AOrthogonalCharacter();
 	UOrthogonalAbilitySystemComponent* GetCombat() const { return AbilitySystem; }
 	UOrthogonalInventoryComponent* GetInventory() const { return Inventory; }
+	void ClearOwnedBolts();
+	void StopFiring() { bFiring = false; }
 	float GetShotInterval() const { return ShotInterval; }
 	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
 	virtual void CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult) override;

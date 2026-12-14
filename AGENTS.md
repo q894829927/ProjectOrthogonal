@@ -21,6 +21,8 @@
 
 - **职责**　GAS 管理属性、能力和效果。伤害与治疗分别通过统一入口结算。攻击实体负责运动和碰撞，命中与消亡分开处理。道具通过属性、行为、事件和规则组合扩展，避免在角色或弹体中逐个判断道具 ID。
 - **道具**　[道具定义](Content/Combat/Items)由练习场房间的 `ItemPool` 显式引用。运行时通过[库存组件](Source/ProjectOrthogonal/OrthogonalInventoryComponent.cpp)增减份数，不改共享资产。按完整库存重建[攻击方案](Source/ProjectOrthogonal/OrthogonalAttackPlan.cpp)，首次获得顺序只用于展示。修改叠加或触发条件时，运行[库存测试](Source/ProjectOrthogonal/OrthogonalInventoryTests.cpp)，检查顺序无关、移除还原及奖励事件次数。
+- **波间选择**　[道具卡片](Source/ProjectOrthogonal/OrthogonalGameMode.cpp)统一字体和字号，长句换行。首选与复选均以简短完整的句子描述单件效果，不重复解释动作。份数只在持有摘要里显示。修改房间流程时验证暂停中点选、数字键、放弃、长按左键与 `R` 重开。
+- **弹道**　玩家每次出手锁定只读方案。首段和后续位移走 `AdvanceDistance`，敌弹由 `ProjectileMovement` 推进。改动[弹射或命中衍生](Source/ProjectOrthogonal/OrthogonalBoltEffects.cpp)时运行[飞行](Source/ProjectOrthogonal/OrthogonalFlightTests.cpp)、[分支](Source/ProjectOrthogonal/OrthogonalBranchTests.cpp)和[房间](Source/ProjectOrthogonal/OrthogonalRoomTests.cpp)用例。查询量和实例分配对照见[性能用例](Source/ProjectOrthogonal/OrthogonalFlightPerfTests.cpp)。
 - **命中**　移动胶囊和受击区域分开配置。水平弹体从发射首段到飞行共用[连续检测](Source/ProjectOrthogonal/OrthogonalHitDetection.cpp)，通过 `CombatHurtbox` 查询受击区，保留墙体遮挡。调整镜头俯角、靶面或弹道高度后，重新验证正面、侧向和斜向的命中边界。
 - **敌人**　按[第一阶段 Q005–009](docs/Orthogonal-游戏设计文档-v1.0.pdf#page=3)区分单位阻挡、碰撞伤害与主动攻击。攻击预警沿用实际判定半径，落击时再检查范围与遮挡。受击保护按受击者结算，穿行时只放行符合条件的对象对，避免全局关闭 `Pawn` 碰撞。
 - **房间**　练习场由 [`OrthogonalCombatRoom`](Source/ProjectOrthogonal/OrthogonalCombatRoom.cpp)统一生成和跟踪敌人。追击者和射手分别读取 [`DA_Chaser`](Content/Combat/DA_Chaser.uasset) 和 [`DA_Ranger`](Content/Combat/DA_Ranger.uasset)。生命、目标和攻击计时归各实例。出生前复查预警点，换点要重新预警。仅统计房间生成的敌人，收到 GAS 最终死亡事件才扣减存活数，仍有待生成名额时不清场。清波和失败时由房间清除剩余敌弹。

@@ -26,6 +26,8 @@ public:
 	virtual void Tick(float DeltaSeconds) override;
 
 	void Configure(UOrthogonalChaserData* InData, int32 SpawnIndex);
+	void SetSpawnOrder(int32 Order) { SpawnOrder = Order; }
+	int32 GetSpawnOrder() const { return SpawnOrder; }
 	void SetTarget(AOrthogonalCharacter* Player);
 	bool IsWindingUp() const { return Phase == EPhase::Windup; }
 
@@ -94,4 +96,5 @@ private:
 	FVector BaseEyeScale;
 	double FlashUntil = 0.;
 	bool bPassingThrough = false;
+	int32 SpawnOrder = 0;
 };

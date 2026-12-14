@@ -11,10 +11,14 @@
 #include "OrthogonalCharacter.h"
 #include "OrthogonalCombatRoom.h"
 #include "OrthogonalInventoryComponent.h"
+#include "OrthogonalBolt.h"
+#include "OrthogonalItemDebug.h"
+#include "GameFramework/HUD.h"
+#include "Engine/Engine.h"
 
 namespace OrthogonalItemCommands
 {
-static constexpr TCHAR Usage[] = TEXT("Orthogonal.Items [list|show|add <ItemId> [Count]|remove <ItemId> [Count]|clear]");
+static constexpr TCHAR Usage[] = TEXT("Orthogonal.Items [list|show|add <ItemId> [Count]|remove <ItemId> [Count]|clear|seed [Integer]|debug]");
 
 static void Show(const AOrthogonalCharacter& Player, FOutputDevice& Out)
 {
@@ -27,9 +31,10 @@ static void Show(const AOrthogonalCharacter& Player, FOutputDevice& Out)
 
 	const auto& Plan = Inventory.GetPlan();
 	const float Power = Player.GetCombat()->GetStats().GetAttackPower();
-	Out.Logf(TEXT("构筑预览（尚未接入射击）每 %.3f 秒发射 %d 枚，单枚伤害 %.2f，偏角 %.1f° 至 %.1f°"),
+	Out.Logf(TEXT("当前攻击每 %.3f 秒发射 %d 枚，单枚伤害 %.2f，偏角 %.1f° 至 %.1f°"),
 		Player.GetShotInterval(), Plan.ProjectileCount, Plan.ProjectileDamage(Power),
 		Plan.YawOffset(0), Plan.YawOffset(Plan.ProjectileCount - 1));
+	if (!Inventory.LastContact.IsEmpty()) Out.Log(*Inventory.LastContact);
 	for (const auto* Group : { &Plan.Pierces, &Plan.Ricochets, &Plan.OnProjectileHit })
 	{
 		for (const auto& Source : *Group)
@@ -51,6 +56,27 @@ static void Run(const TArray<FString>& Args, UWorld* World, FOutputDevice& Out)
 	}
 
 	auto& Inventory = *Player->GetInventory();
+	if (Args.Num() == 1 && Args[0] == TEXT("debug"))
+	{
+		Inventory.bShowDiagnostics = !Inventory.bShowDiagnostics;
+		Inventory.LastContact.Reset();
+		Out.Log(Inventory.bShowDiagnostics ? TEXT("已开启命中诊断。") : TEXT("已关闭命中诊断。"));
+		return;
+	}
+	if (!Args.IsEmpty() && Args[0] == TEXT("seed"))
+	{
+		auto* Encounter = Cast<AOrthogonalCombatRoom>(UGameplayStatics::GetActorOfClass(World, AOrthogonalCombatRoom::StaticClass()));
+		if (!Encounter || Args.Num() > 2) { Out.Log(Usage); return; }
+		if (Args.Num() == 2)
+		{
+			TCHAR* EndSeed = nullptr;
+			const int64 Seed = FCString::Strtoi64(*Args[1], &EndSeed, 10);
+			if (Args[1].IsEmpty() || *EndSeed || Seed < MIN_int32 || Seed > MAX_int32) { Out.Log(Usage); return; }
+			Encounter->SetRewardSeed(int32(Seed));
+		}
+		Out.Logf(TEXT("奖励随机种子 %d，已展示的候选保持不变。"), Encounter->GetRewardSeed());
+		return;
+	}
 	if (Args.IsEmpty() || (Args.Num() == 1 && Args[0] == TEXT("show")))
 	{
 		Show(*Player, Out);
@@ -120,6 +146,30 @@ static void Run(const TArray<FString>& Args, UWorld* World, FOutputDevice& Out)
 
 static FAutoConsoleCommandWithWorldArgsAndOutputDevice ItemsCommand(TEXT("Orthogonal.Items"), Usage,
 	FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateStatic(&Run));
+}
+
+void OrthogonalItemDebug::Record(const AOrthogonalBolt& Bolt, const FOrthogonalHitResult& Result, bool bPierce, bool bBounce)
+{
+	auto* Player = Cast<AOrthogonalCharacter>(Bolt.GetOwner());
+	if (!Player || !Player->GetInventory()->bShowDiagnostics) return;
+	const auto& Hit = Result.Hit;
+	Player->GetInventory()->LastContact = FString::Printf(
+		TEXT("#%llu / %llu  %s  -%.2f  %s"), Hit.Attack.AttackId, Hit.EventId, *GetNameSafe(Hit.Target.Get()),
+		Hit.HealthLost, bPierce ? TEXT("Pierce") : bBounce ? TEXT("Ricochet") : TEXT("Stop"));
+}
+
+void OrthogonalItemDebug::Draw(AHUD& HUD, float Unit)
+{
+	const auto* Player = Cast<AOrthogonalCharacter>(HUD.GetOwningPawn());
+	if (!Player || !Player->GetInventory()->bShowDiagnostics) return;
+	const auto& Inventory = *Player->GetInventory();
+	const auto& Plan = Inventory.GetPlan();
+	const auto Line = FString::Printf(TEXT("Build %u    %d x %.2f    %.3fs    Orthogonal.Items debug"),
+		Inventory.GetRevision(), Plan.ProjectileCount, Plan.ProjectileDamage(Player->GetCombat()->GetStats().GetAttackPower()),
+		Player->GetShotInterval());
+	HUD.DrawRect(FLinearColor(.005f, .015f, .03f, .8f), 22 * Unit, 105 * Unit, 480 * Unit, 58 * Unit);
+	HUD.DrawText(Line, FLinearColor::White, 34 * Unit, 112 * Unit, GEngine->GetMediumFont(), Unit);
+	HUD.DrawText(Inventory.LastContact, FLinearColor(.26f, .92f, 1.f), 34 * Unit, 135 * Unit, GEngine->GetMediumFont(), Unit);
 }
 
 #endif

@@ -6,6 +6,7 @@
 #include "OrthogonalChaser.h"
 #include "OrthogonalChaserData.h"
 #include "OrthogonalGroundRing.h"
+#include "OrthogonalInventoryComponent.h"
 #include "OrthogonalItemDefinition.h"
 #include "OrthogonalRanger.h"
 #include "Components/CapsuleComponent.h"
@@ -24,6 +25,8 @@ namespace
 
 AOrthogonalCombatRoom::AOrthogonalCombatRoom()
 {
+	// Keep reward draws independent of combat and sound randomization.
+	RewardStream.Initialize(FName());
 	PrimaryActorTick.bCanEverTick = true;
 	PrimaryActorTick.bStartWithTickEnabled = false;
 	SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("FloorOrigin")));
@@ -58,6 +61,21 @@ void AOrthogonalCombatRoom::BeginPlay()
 	}
 }
 
+void AOrthogonalCombatRoom::EndPlay(const EEndPlayReason::Type Reason)
+{
+	if (Target.IsValid()) Target->GetCombat()->OnDeath.RemoveAll(this);
+	for (const auto& Enemy : Enemies)
+	{
+		if (Enemy.IsValid())
+		{
+			CastChecked<UOrthogonalAbilitySystemComponent>(Enemy->GetAbilitySystemComponent())->OnDeath.RemoveAll(this);
+		}
+	}
+	Phase = EOrthogonalRoomPhase::Waiting;
+	CloseOffer();
+	Super::EndPlay(Reason);
+}
+
 void AOrthogonalCombatRoom::Start(AOrthogonalCharacter* Player)
 {
 	if (Phase != EOrthogonalRoomPhase::Waiting || !Player || Player->GetCombat()->IsDead())
@@ -70,7 +88,7 @@ void AOrthogonalCombatRoom::Start(AOrthogonalCharacter* Player)
 		return;
 	}
 	Target = Player;
-	Player->GetCombat()->OnDeath.AddUObject(this, &AOrthogonalCombatRoom::HandlePlayerDeath);
+	Player->GetCombat()->OnDeath.AddWeakLambda(this, [this](const FOrthogonalHit&) { HandlePlayerDeath(); });
 	BeginWave();
 }
 
@@ -164,12 +182,14 @@ void AOrthogonalCombatRoom::SpawnMarkedEnemies()
 		{
 			continue;
 		}
+		Enemy->SetSpawnOrder(++SpawnCounter);
 		Enemy->SetTarget(Target.Get());
 		auto* Combat = CastChecked<UOrthogonalAbilitySystemComponent>(Enemy->GetAbilitySystemComponent());
 		Combat->OnDeath.AddUObject(this, &AOrthogonalCombatRoom::HandleEnemyDeath);
 		Enemies.Add(Enemy);
 		--Pending;
 		OnEnemySpawned.Broadcast(*Enemy);
+		if (Phase == EOrthogonalRoomPhase::Defeat) return;
 	}
 	Marked = 0;
 
@@ -181,13 +201,19 @@ void AOrthogonalCombatRoom::SpawnMarkedEnemies()
 	else
 	{
 		Phase = EOrthogonalRoomPhase::Fighting;
-		SetActorTickEnabled(false);
+		SetActorTickEnabled(bPendingClear);
 	}
 }
 
 void AOrthogonalCombatRoom::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	if (bPendingClear)
+	{
+		bPendingClear = false;
+		FinishWave();
+		return;
+	}
 	TimeLeft -= DeltaSeconds;
 	if (Phase == EOrthogonalRoomPhase::Warning)
 	{
@@ -228,24 +254,146 @@ void AOrthogonalCombatRoom::ClearHostileBolts()
 
 void AOrthogonalCombatRoom::HandleEnemyDeath(const FOrthogonalHit& Hit)
 {
-	Enemies.RemoveSingleSwap(CastChecked<AOrthogonalChaser>(Hit.Target.Get()));
-	if (Phase == EOrthogonalRoomPhase::Defeat || GetRemainingCount() != 0)
+	if (!Enemies.RemoveSingleSwap(CastChecked<AOrthogonalChaser>(Hit.Target.Get())) ||
+		Phase == EOrthogonalRoomPhase::Defeat || GetRemainingCount() != 0)
 	{
 		return;
 	}
+	// Finish the current hit, kill credit and any queued effects before pausing or clearing player bolts.
 	ClearHostileBolts();
+	bPendingClear = true;
+	SetActorTickEnabled(true);
+}
+
+void AOrthogonalCombatRoom::FinishWave()
+{
+	if (!Target.IsValid() || !Target->GetCombat()->IsAlive())
+	{
+		HandlePlayerDeath();
+		return;
+	}
+	if (GetRemainingCount() != 0) return;
+
+	SetActorTickEnabled(false);
+	Target->ClearOwnedBolts();
 	if (GetWaveNumber() == GetWaveCount())
 	{
 		Phase = EOrthogonalRoomPhase::Victory;
 		return;
 	}
+
+	DrawChoices();
+	if (Choices.IsEmpty())
+	{
+		UE_LOG(LogTemp, Warning, TEXT("%s: no eligible reward after wave %d, continuing to intermission"),
+			*GetName(), GetWaveNumber());
+		BeginIntermission();
+		return;
+	}
+	++LastOfferId;
+	Phase = EOrthogonalRoomPhase::RewardChoice;
+	OnOfferChanged.Broadcast();
+}
+
+void AOrthogonalCombatRoom::DrawChoices()
+{
+	struct FCandidate
+	{
+		UOrthogonalItemDefinition* Definition;
+		double Weight;
+	};
+
+	const auto& PlayerTags = Target->GetCombat()->GetOwnedGameplayTags();
+	TMap<FName, int32> Counts;
+	for (const auto& Item : Target->GetInventory()->GetItems())
+	{
+		Counts.Add(Item.Definition->ItemId, Item.Count);
+	}
+	TSet<FName> Seen;
+	TArray<FCandidate> Candidates;
+	Candidates.Reserve(ItemPool.Num());
+	for (UOrthogonalItemDefinition* Item : ItemPool)
+	{
+		if (!IsValid(Item) || Seen.Contains(Item->ItemId)) continue;
+		FString Error;
+		if (!Item->ValidateDefinition(Error))
+		{
+			UE_LOG(LogTemp, Warning, TEXT("Skipping invalid reward: %s"), *Error);
+			continue;
+		}
+		Seen.Add(Item->ItemId);
+		const float Weight = Item->GetOfferWeight(Counts.FindRef(Item->ItemId), PlayerTags);
+		if (Weight > 0.f) Candidates.Add({Item, Weight});
+	}
+	Candidates.Sort([](const FCandidate& A, const FCandidate& B)
+	{
+		return A.Definition->ItemId.LexicalLess(B.Definition->ItemId);
+	});
+
+	// Draw without replacement. Keep the remaining order stable across asset list permutations.
+	auto Draw = [&]()
+	{
+		double Total = 0.;
+		for (const auto& Entry : Candidates) Total += Entry.Weight;
+		double Roll = RewardStream.GetFraction() * Total;
+		int32 Index = 0;
+		while (Index + 1 < Candidates.Num() && Roll >= Candidates[Index].Weight)
+		{
+			Roll -= Candidates[Index++].Weight;
+		}
+		auto* Pick = Candidates[Index].Definition;
+		Candidates.RemoveAt(Index, 1, EAllowShrinking::No);
+		return Pick;
+	};
+
+	while (!Candidates.IsEmpty() && Choices.Num() < 3)
+	{
+		Choices.Add(Draw());
+	}
+	if (LastOfferId == 0 && !Choices.IsEmpty() &&
+		!Choices.ContainsByPredicate([&PlayerTags](const auto& Item) { return Item->IsActive(PlayerTags); }))
+	{
+		Candidates.RemoveAll([&PlayerTags](const FCandidate& Entry) { return !Entry.Definition->IsActive(PlayerTags); });
+		if (!Candidates.IsEmpty()) Choices.Last() = Draw();
+	}
+}
+
+bool AOrthogonalCombatRoom::TryResolveOffer(int32 OfferId, int32 Choice)
+{
+	if (Phase != EOrthogonalRoomPhase::RewardChoice || OfferId != LastOfferId || bResolvingOffer ||
+		!Target.IsValid() || !Target->GetCombat()->IsAlive() || (Choice != INDEX_NONE && !Choices.IsValidIndex(Choice)))
+	{
+		return false;
+	}
+
+	TGuardValue<bool> Lock(bResolvingOffer, true);
+	if (Choice != INDEX_NONE && !Target->GetInventory()->ApplyChange(Choices[Choice], 1, EOrthogonalItemChange::Reward))
+	{
+		return false;
+	}
+	// A reward listener can synchronously end the run.
+	if (Phase == EOrthogonalRoomPhase::RewardChoice) BeginIntermission();
+	return true;
+}
+
+void AOrthogonalCombatRoom::BeginIntermission()
+{
 	Phase = EOrthogonalRoomPhase::Intermission;
 	TimeLeft = IntermissionSeconds;
 	SetActorTickEnabled(true);
+	CloseOffer();
 }
 
-void AOrthogonalCombatRoom::HandlePlayerDeath(const FOrthogonalHit& Hit)
+void AOrthogonalCombatRoom::CloseOffer()
 {
+	if (Choices.IsEmpty()) return;
+	Choices.Reset();
+	OnOfferChanged.Broadcast();
+}
+
+void AOrthogonalCombatRoom::HandlePlayerDeath()
+{
+	bPendingClear = false;
 	Phase = EOrthogonalRoomPhase::Defeat;
 	ClearHostileBolts();
 	SetActorTickEnabled(false);
@@ -254,4 +402,5 @@ void AOrthogonalCombatRoom::HandlePlayerDeath(const FOrthogonalHit& Hit)
 		Markers[Index]->SetVisibility(false);
 	}
 	Marked = Pending = 0;
+	CloseOffer();
 }

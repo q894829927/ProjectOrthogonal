@@ -6,14 +6,21 @@
 #include "OrthogonalCombatRoom.h"
 #include "OrthogonalAbilitySystemComponent.h"
 #include "OrthogonalAttributeSet.h"
+#include "OrthogonalInventoryComponent.h"
+#include "OrthogonalItemDebug.h"
 #include "OrthogonalTrainingTarget.h"
 #include "CanvasItem.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 #include "Engine/Font.h"
+#include "Engine/LocalPlayer.h"
 #include "EngineUtils.h"
+#include "EnhancedInputComponent.h"
+#include "EnhancedInputSubsystems.h"
 #include "Fonts/SlateFontInfo.h"
 #include "GameFramework/PlayerController.h"
+#include "InputAction.h"
+#include "InputMappingContext.h"
 
 AOrthogonalGameMode::AOrthogonalGameMode()
 {
@@ -34,17 +41,124 @@ void AOrthogonalHUD::BeginPlay()
 	if (auto* Player = Cast<AOrthogonalCharacter>(PlayerOwner->GetPawn()))
 	{
 		Player->GetCombat()->OnDamageReceived.AddUObject(this, &AOrthogonalHUD::ShowDamage);
+		Inventory = Player->GetInventory();
+		Inventory->OnChanged.AddUObject(this, &AOrthogonalHUD::UpdateInventory);
+		UpdateInventory();
 	}
 	TActorIterator<AOrthogonalCombatRoom> Encounter(GetWorld());
 	if (Encounter)
 	{
 		Room = *Encounter;
 		Room->OnEnemySpawned.AddUObject(this, &AOrthogonalHUD::TrackEnemy);
+		Room->OnOfferChanged.AddUObject(this, &AOrthogonalHUD::SyncReward);
+		SyncReward();
 		for (const auto& Enemy : Room->GetEnemies())
 		{
 			TrackEnemy(*Enemy.Get());
 		}
 	}
+}
+
+void AOrthogonalHUD::EndPlay(const EEndPlayReason::Type Reason)
+{
+	if (Room.IsValid())
+	{
+		Room->OnOfferChanged.RemoveAll(this);
+		Room->OnEnemySpawned.RemoveAll(this);
+	}
+	if (Inventory.IsValid()) Inventory->OnChanged.RemoveAll(this);
+	CloseReward();
+	Super::EndPlay(Reason);
+}
+
+void AOrthogonalHUD::UpdateInventory()
+{
+	InventorySummary.Reset();
+	for (const auto& Entry : Inventory->GetItems())
+	{
+		if (!InventorySummary.IsEmpty()) InventorySummary += TEXT("     ");
+		InventorySummary += Entry.Definition->DisplayName.ToString();
+		if (Entry.Count > 1) InventorySummary += FString::Printf(TEXT(" × %d"), Entry.Count);
+	}
+}
+
+void AOrthogonalHUD::SyncReward()
+{
+	if (Room->GetPhase() != EOrthogonalRoomPhase::RewardChoice)
+	{
+		CloseReward();
+		return;
+	}
+	if (PresentedOffer != 0) return;
+
+	PresentedOffer = Room->GetOfferId();
+	for (const auto& Choice : Room->GetChoices())
+	{
+		// Every card describes one copy. Only the inventory summary shows ownership.
+		RewardEffects.Add(Choice->GetEffectDescription().ToString());
+	}
+	if (auto* Player = Cast<AOrthogonalCharacter>(PlayerOwner->GetPawn())) Player->StopFiring();
+	EnableInput(PlayerOwner);
+	if (!RewardMapping)
+	{
+		LocalInputs = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PlayerOwner->GetLocalPlayer());
+		RewardMapping = NewObject<UInputMappingContext>(this);
+		auto* Enhanced = CastChecked<UEnhancedInputComponent>(InputComponent);
+		auto Bind = [&](FKey Key, int32 Shortcut)
+		{
+			auto* Action = NewObject<UInputAction>(RewardMapping);
+			Action->bTriggerWhenPaused = true;
+			RewardMapping->MapKey(Action, Key);
+			Enhanced->BindAction(Action, ETriggerEvent::Started, this, &AOrthogonalHUD::SelectReward, Shortcut);
+		};
+		Bind(EKeys::Zero, 0);
+		Bind(EKeys::One, 1);
+		Bind(EKeys::Two, 2);
+		Bind(EKeys::Three, 3);
+		Bind(EKeys::LeftMouseButton, INDEX_NONE);
+	}
+	// The upper context consumes LMB. The default ignore-until-release option applies on
+	// both context changes so a held shot cannot choose an item or resume after closing.
+	LocalInputs->AddMappingContext(RewardMapping, 10);
+	PreviousCursor = PlayerOwner->CurrentMouseCursor;
+	PreviousDefaultCursor = PlayerOwner->DefaultMouseCursor;
+	bPreviousCursorVisible = PlayerOwner->bShowMouseCursor;
+	PlayerOwner->CurrentMouseCursor = PlayerOwner->DefaultMouseCursor = EMouseCursor::Default;
+	PlayerOwner->SetShowMouseCursor(true);
+	bOwnsPause = PlayerOwner->SetPause(true, FCanUnpause::CreateUObject(this, &AOrthogonalHUD::CanResume));
+}
+
+void AOrthogonalHUD::CloseReward()
+{
+	if (PresentedOffer == 0) return;
+	PresentedOffer = 0;
+	RewardButtons.Reset();
+	RewardEffects.Reset();
+	if (LocalInputs.IsValid()) LocalInputs->RemoveMappingContext(RewardMapping);
+	if (IsValid(PlayerOwner))
+	{
+		DisableInput(PlayerOwner);
+		PlayerOwner->CurrentMouseCursor = PreviousCursor;
+		PlayerOwner->DefaultMouseCursor = PreviousDefaultCursor;
+		PlayerOwner->SetShowMouseCursor(bPreviousCursorVisible);
+		if (bOwnsPause) PlayerOwner->SetPause(false);
+	}
+	bOwnsPause = false;
+}
+
+int32 AOrthogonalHUD::HoveredShortcut() const
+{
+	float X, Y;
+	if (!PlayerOwner->GetMousePosition(X, Y)) return INDEX_NONE;
+	return RewardButtons.IndexOfByPredicate([X, Y](const FBox2D& Box) { return Box.IsInside(FVector2D(X, Y)); });
+}
+
+void AOrthogonalHUD::SelectReward(int32 Shortcut)
+{
+	if (!PresentedOffer || !Room.IsValid()) return;
+	if (Shortcut == INDEX_NONE) Shortcut = HoveredShortcut();
+	// Numeric shortcuts map to button slots. Slot 0 is the explicit skip request.
+	if (Shortcut != INDEX_NONE) Room->TryResolveOffer(PresentedOffer, Shortcut - 1);
 }
 
 void AOrthogonalHUD::TrackEnemy(AOrthogonalChaser& Enemy)
@@ -127,10 +241,15 @@ void AOrthogonalHUD::DrawCombatFeedback(float Unit)
 
 void AOrthogonalHUD::DrawCentered(const FString& Label, float Y, float Size, FLinearColor Color)
 {
+	DrawLabel(Label, Canvas->SizeX * .5f, Y, Size, Color, true);
+}
+
+void AOrthogonalHUD::DrawLabel(const FString& Label, float X, float Y, float Size, FLinearColor Color, bool bCenter)
+{
 	FSlateFontInfo Font = GEngine->GetLargeFont()->GetLegacySlateFontInfo();
-	Font.Size = FMath::RoundToFloat(Size);
-	FCanvasTextItem Text(FVector2D(Canvas->SizeX * .5f, Y), FText::FromString(Label), Font, Color);
-	Text.bCentreX = true;
+	Font.Size = FMath::Max(1.f, FMath::RoundToFloat(Size));
+	FCanvasTextItem Text(FVector2D(X, Y), FText::FromString(Label), Font, Color);
+	Text.bCentreX = bCenter;
 	Text.bCentreY = true;
 	Canvas->DrawItem(Text);
 }
@@ -221,10 +340,187 @@ void AOrthogonalHUD::DrawWaveStatus(float Unit)
 	}
 }
 
+namespace
+{
+	using EIcon = EOrthogonalItemEffectKind;
+
+	FLinearColor MechanicColor(EIcon Kind)
+	{
+		switch (Kind)
+		{
+		case EIcon::Pierce:    return FLinearColor(.035f, .88f, .61f);
+		case EIcon::Split:     return FLinearColor(.66f, .32f, 1.f);
+		case EIcon::Ricochet:  return FLinearColor(1.f, .58f, .085f);
+		case EIcon::Shockwave: return FLinearColor(1.f, .23f, .34f);
+		default:               return FLinearColor(.055f, .71f, 1.f);
+		}
+	}
+
+	// Draw the actual pattern in a 120-unit square. All wedges share one Canvas batch.
+	void DrawPattern(UCanvas& Surface, EIcon Kind, FVector2D Center, double Scale, const FLinearColor& Panel)
+	{
+		using V = FVector2D;
+		const FLinearColor Tint = MechanicColor(Kind);
+		const FLinearColor Glow = FLinearColor::LerpUsingHSV(Panel, Tint, .42f);
+		const FLinearColor Light = FMath::Lerp(Tint, FLinearColor::White, .83f);
+		TArray<FCanvasUVTri> Mesh;
+		Mesh.Reserve(Kind == EIcon::Shockwave ? 360 : 110);
+		auto Tri = [&](V A, V B, V C, FLinearColor CA, FLinearColor CB, FLinearColor CC)
+		{
+			auto& T = Mesh.AddDefaulted_GetRef();
+			T.V0_Pos = Center + A * Scale;
+			T.V1_Pos = Center + B * Scale;
+			T.V2_Pos = Center + C * Scale;
+			T.V0_Color = CA;
+			T.V1_Color = CB;
+			T.V2_Color = CC;
+		};
+		auto Circle = [&](V Origin, double Radius, FLinearColor Core, FLinearColor Edge)
+		{
+			for (int32 I = 0; I < 32; ++I)
+			{
+				const V Ray(0., Radius);
+				Tri(Origin, Origin + Ray.GetRotated(I * 11.25), Origin + Ray.GetRotated((I + 1) * 11.25), Core, Edge, Edge);
+			}
+		};
+		auto Ring = [&](V Origin, double Radius, double Width, FLinearColor Ink)
+		{
+			for (int32 I = 0; I < 40; ++I)
+			{
+				const V A = V(0., 1.).GetRotated(I * 9.);
+				const V B = V(0., 1.).GetRotated((I + 1) * 9.);
+				const V InnerA = Origin + A * (Radius - Width), InnerB = Origin + B * (Radius - Width);
+				Tri(Origin + A * Radius, Origin + B * Radius, InnerA, Ink, Ink, Ink);
+				Tri(InnerA, InnerB, Origin + B * Radius, Ink, Ink, Ink);
+			}
+		};
+		auto Ray = [&](V From, V To, double Width)
+		{
+			const V Axis = (To - From).GetSafeNormal();
+			const V Across(-Axis.Y, Axis.X);
+			const V Base = To - Axis * (Width * 1.9);
+			for (double Side : { -1., 1. })
+			{
+				const V Wing = Base + Across * (Side * Width);
+				Tri(From, Base, Wing, Glow, Light, Tint);
+				Tri(Base, Wing, To, Light, Tint, Light);
+			}
+		};
+		const V O = V::ZeroVector;
+		Circle(O, 79., FMath::Lerp(Panel, Tint, .23f), Panel);
+		switch (Kind)
+		{
+		case EIcon::Multishot:
+			for (double Side : { -1., 1. }) Ray(V(Side * 6, 39), V(Side * 46, -25), 9.);
+			Ray(V(0, 47), V(0, -52), 11.);
+			break;
+		case EIcon::Pierce:
+			Ring(V(-15, 15), 24., 3., Tint);
+			Ring(V(14, -14), 22., 3., Tint);
+			Ray(V(-48, 48), V(47, -47), 10.);
+			break;
+		case EIcon::Ricochet:
+			Tri(V(-51, 34), V(54, 34), V(-2, 44), Tint, Tint, Glow);
+			Tri(V(-46, -19), V(-9, 33), V(1, 33), Tint, Light, Light);
+			Ray(V(-6, 34), V(43, -47), 11.);
+			Circle(V(-5, 32), 6., Light, Tint);
+			break;
+		case EIcon::Split:
+			Ray(V(0, 53), V(0, 0), 9.);
+			for (double Side : { -1., 1. }) Ray(V(0, 7), V(Side * 44, -38), 9.);
+			Circle(V(0, 4), 7., Light, Tint);
+			break;
+		case EIcon::Shockwave:
+			Ring(O, 47., 2., Tint);
+			Ring(O, 33., 5., Tint);
+			for (int32 I = 0; I < 4; ++I) Ray(O, V(0, 24).GetRotated(I * 90.), 5.);
+			Circle(O, 10., Light, Tint);
+			break;
+		}
+		Surface.K2_DrawTriangle(nullptr, MoveTemp(Mesh));
+	}
+}
+
+void AOrthogonalHUD::DrawReward()
+{
+	const auto& Choices = Room->GetChoices();
+	const float S = FMath::Min(Canvas->SizeX / 1140.f, Canvas->SizeY / 680.f);
+	const float Mid = Canvas->SizeX * .5f;
+	const float Top = Canvas->SizeY * .5f - 149 * S;
+	const float W = 292 * S, H = 322 * S, Gap = 20 * S;
+	const float Left = Mid - (Choices.Num() * (W + Gap) - Gap) * .5f;
+	const float Bottom = Top + H + 58 * S;
+	const FLinearColor Paper(.95f, .98f, 1.f);
+	const FLinearColor Muted(.54f, .65f, .76f);
+	const FLinearColor Ink(.006f, .014f, .029f);
+	const FLinearColor Line(.065f, .106f, .155f);
+	const FLinearColor Cyan(.14f, .86f, 1.f);
+	DrawRect(FLinearColor(.001f, .003f, .009f, .82f), 0, 0, Canvas->SizeX, Canvas->SizeY);
+	const float TextSize = 14 * S;
+	DrawCentered(FString::Printf(TEXT("第 %d 波完成    /    选择一件道具"), Room->GetWaveNumber()), Top - 48 * S, TextSize, Paper);
+	DrawRect(Cyan, Mid - 186 * S, Top - 49 * S, 37 * S, 2 * S);
+	DrawRect(Cyan, Mid + 149 * S, Top - 49 * S, 37 * S, 2 * S);
+
+	RewardButtons.SetNum(Choices.Num() + 1);
+	RewardButtons[0] = FBox2D(FVector2D(Mid - 78 * S, Bottom - 23 * S), FVector2D(Mid + 78 * S, Bottom + 23 * S));
+	for (int32 I = 0; I < Choices.Num(); ++I)
+	{
+		const float X = Left + I * (W + Gap);
+		RewardButtons[I + 1] = FBox2D(FVector2D(X, Top), FVector2D(X + W, Top + H));
+	}
+	const int32 Hovered = HoveredShortcut();
+	for (int32 I = 0; I < Choices.Num(); ++I)
+	{
+		const auto& Item = *Choices[I];
+		const EIcon Kind = Item.Effects[0].Kind;
+		const FLinearColor Tint = MechanicColor(Kind);
+		const int32 Key = I + 1;
+		const bool bHot = Hovered == Key;
+		const float X = RewardButtons[Key].Min.X;
+		const float Center = X + W * .5f;
+		const float Border = bHot ? 3 * S : 1.f;
+		const FLinearColor Panel = bHot ? FMath::Lerp(Ink, Tint, .048f) : Ink;
+		DrawRect(bHot ? Tint : Line, X, Top, W, H);
+		DrawRect(Panel, X + Border, Top + Border, W - 2 * Border, H - 2 * Border);
+		DrawRect(Tint, X, Top, W, 3 * S);
+		DrawPattern(*Canvas, Kind, FVector2D(Center, Top + 91 * S), S, Panel);
+
+		DrawRect(bHot ? Tint : Line, X + 17 * S, Top + 17 * S, 29 * S, 29 * S);
+		DrawLabel(FString::FromInt(Key), X + 31.5f * S, Top + 31 * S, TextSize, bHot ? Ink : Paper, true);
+		const TCHAR* State = Item.MaxCopies == 1 ? TEXT("唯一") : TEXT("可叠加");
+		const TCHAR* Rarity = Item.Rarity == EOrthogonalItemRarity::Common ? TEXT("普通")
+			: Item.Rarity == EOrthogonalItemRarity::Uncommon ? TEXT("精良") : TEXT("稀有");
+		auto Label = [&](const FString& Value, float Y, const FLinearColor& Color)
+		{
+			DrawLabel(Value, Center, Top + Y * S, TextSize, Color, true);
+		};
+		Label(Item.DisplayName.ToString(), 169, Paper);
+		Label(FString::Printf(TEXT("%s   ·   %s"), Rarity, State), 201, Tint);
+		DrawRect(bHot ? Tint : Line, X + 30 * S, Top + 225 * S, W - 60 * S, 1.f);
+		FString First, Second;
+		if (RewardEffects[I].Split(TEXT("，"), &First, &Second))
+		{
+			Label(First + TEXT("，"), 254, Paper);
+			Label(Second, 281, Paper);
+		}
+		else Label(RewardEffects[I], 267, Paper);
+	}
+
+	const bool bSkip = Hovered == 0;
+	DrawRect(bSkip ? Paper : Ink, Mid - 78 * S, Bottom - 23 * S, 156 * S, 46 * S);
+	DrawCentered(TEXT("0    放弃奖励"), Bottom, TextSize, bSkip ? Ink : Paper);
+	if (!InventorySummary.IsEmpty()) DrawCentered(TEXT("已持有    ") + InventorySummary, Bottom + 51 * S, TextSize, Muted);
+}
+
 void AOrthogonalHUD::DrawHUD()
 {
 	Super::DrawHUD();
 	const float Unit = FMath::Clamp(Canvas->SizeY / 900.f, .85f, 2.5f);
+	if (PresentedOffer && Room.IsValid())
+	{
+		DrawReward();
+		return;
+	}
 	if (const auto* Player = Cast<AOrthogonalCharacter>(PlayerOwner->GetPawn()))
 	{
 		DrawPlayerStatus(Unit, *Player->GetCombat());
@@ -234,6 +530,14 @@ void AOrthogonalHUD::DrawHUD()
 		}
 	}
 	DrawCombatFeedback(Unit);
+	if (!InventorySummary.IsEmpty())
+	{
+		const float Width = (24.f + InventorySummary.Len() * 15.f) * Unit;
+		const float Y = Canvas->SizeX < 780 * Unit ? 62 * Unit : 20 * Unit;
+		DrawRect(FLinearColor(.004f, .011f, .022f, .9f), 22 * Unit, Y, Width, 32 * Unit);
+		DrawLabel(InventorySummary, 34 * Unit, Y + 15 * Unit, 11 * Unit, FLinearColor(.67f, .95f, 1.f));
+	}
+	OrthogonalItemDebug::Draw(*this, Unit);
 	float X, Y;
 	if (!PlayerOwner->GetMousePosition(X, Y))
 	{

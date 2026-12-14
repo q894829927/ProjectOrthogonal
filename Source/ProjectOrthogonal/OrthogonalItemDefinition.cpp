@@ -33,15 +33,19 @@ FText FOrthogonalItemEffect::Describe() const
 	switch (Kind)
 	{
 	case EKind::Multishot:
-		return FText::Format(LOCTEXT("Fan", "每次发射 {0} 枚弹体，相邻夹角 {1}°，单枚伤害为原来的 {2}。"), Count, AngleDegrees, Damage);
+		return FText::Format(LOCTEXT("Fan", "每次射出 {0} 枚子弹，每枚造成原伤害的 {1}。"), Count, Damage);
 	case EKind::Pierce:
-		return FText::Format(LOCTEXT("Pierce", "每枚弹体额外穿透 {0} 个目标。"), Count);
+		return FText::Format(LOCTEXT("Pierce", "每枚子弹可额外穿透 {0} 个敌人。"), Count);
 	case EKind::Ricochet:
-		return FText::Format(LOCTEXT("Ricochet", "增加 {0} 次定向弹射，成功时恢复射程，伤害为原来的 {1}。"), Count, Damage);
+		return DamageMultiplier == 1.f
+			? FText::Format(LOCTEXT("Ricochet", "子弹可向敌人弹射 {0} 次，弹射时重置射程。"), Count)
+			: FText::Format(LOCTEXT("ScaledBounce", "子弹可向敌人弹射 {0} 次，每次恢复射程，伤害变为上次的 {1}。"), Count, Damage);
 	case EKind::Split:
-		return FText::Format(LOCTEXT("Split", "每条路径增加 {0} 次分裂机会，向两侧各偏转 {1}° 发射一枚伤害为母弹 {2} 的子弹。"), Count, AngleDegrees, Damage);
+		return Count == 1
+			? FText::Format(LOCTEXT("Split", "命中时分裂出 2 枚子弹，每枚造成原弹伤害的 {0}。"), Damage)
+			: FText::Format(LOCTEXT("SplitStack", "每条弹道可分裂 {0} 次，每次产生 2 枚伤害为原弹 {1} 的子弹。"), Count, Damage);
 	case EKind::Shockwave:
-		return FText::Format(LOCTEXT("Shockwave", "弹体命中时，对周围 {0} 厘米内的其他目标造成该弹伤害的 {1}。"), RadiusCm, Damage);
+		return FText::Format(LOCTEXT("Shockwave", "命中引发半径 {0} 米的震荡，对其他敌人造成 {1} 伤害。"), RadiusCm / 100.f, Damage);
 	default: return FText::GetEmpty();
 	}
 }

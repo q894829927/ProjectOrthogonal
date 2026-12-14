@@ -174,11 +174,16 @@ void AOrthogonalCharacter::ReactToDamage(const FOrthogonalHit& Hit)
 
 void AOrthogonalCharacter::HandleDeath()
 {
-	bFiring = false;
+	StopFiring();
 	GetCharacterMovement()->DisableMovement();
 	FocusOrb->SetVisibility(false);
 	ProtectionRing->SetVisibility(false);
 	// End the attempt without losing the camera or the retry input.
+	ClearOwnedBolts();
+}
+
+void AOrthogonalCharacter::ClearOwnedBolts()
+{
 	for (TActorIterator<AOrthogonalBolt> It(GetWorld()); It; ++It)
 	{
 		if (It->GetOwner() == this)
@@ -217,8 +222,24 @@ void AOrthogonalCharacter::Shoot()
 	Params.Instigator = this;
 	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 	const FVector Origin = GetActorLocation() + FVector::UpVector * FocusOrb->GetRelativeLocation().Z;
-	auto* Bolt = GetWorld()->SpawnActor<AOrthogonalBolt>(BoltClass, Origin, GetActorRotation(), Params);
-	Bolt->Launch(AbilitySystem->CaptureAttack(*Bolt), FocusOrb->GetComponentLocation());
+	const auto Plan = Inventory->CapturePlan();
+	const auto Base = AbilitySystem->CaptureAttack(*this);
+	const uint32 Revision = Inventory->GetRevision();
+	const double LaunchDistance = FocusOrb->GetRelativeLocation().Size2D();
+	const FRotator Aim = GetActorRotation();
+	for (int32 Index = 0; Index < Plan->ProjectileCount; ++Index)
+	{
+		// A point-blank hit can alter the inventory or end the attempt synchronously.
+		if (AbilitySystem->IsDead() || IsActorBeingDestroyed()) break;
+		const FRotator Heading(0., Aim.Yaw + Plan->YawOffset(Index), 0.);
+		if (auto* Bolt = GetWorld()->SpawnActor<AOrthogonalBolt>(BoltClass, Origin, Heading, Params))
+		{
+			auto Shot = Base.MakeProjectile(*Bolt, Plan->DamageMultiplier);
+			Shot.SourceItemId = Plan->DistributionItem;
+			Shot.EffectKey = Plan->DistributionKey;
+			Bolt->Launch(Shot, Origin + Heading.Vector() * LaunchDistance, Plan, Revision);
+		}
+	}
 	UGameplayStatics::PlaySound2D(this, PulseSound, .34f, FMath::FRandRange(.96f, 1.04f));
 }
 

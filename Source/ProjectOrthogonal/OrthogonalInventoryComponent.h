@@ -27,12 +27,18 @@ public:
 	int32 GetCount(FName ItemId) const;
 
 	const TArray<FOrthogonalOwnedItem>& GetItems() const { return Items; }
-	const FOrthogonalAttackPlan& GetPlan() const { return Plan; }
+	const FOrthogonalAttackPlan& GetPlan() const { return *Plan; }
+	TSharedRef<const FOrthogonalAttackPlan> CapturePlan() const { return Plan; }
 	uint32 GetRevision() const { return Revision; }
 
 	FOrthogonalInventoryChanged OnChanged;
 	FOrthogonalItemGranted OnItemAcquired;
 	FOrthogonalItemGranted OnRewardGranted;
+
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+	bool bShowDiagnostics = false;
+	FString LastContact;
+#endif
 
 protected:
 	virtual void BeginPlay() override;
@@ -46,7 +52,7 @@ private:
 	TArray<FOrthogonalOwnedItem> Items;
 
 	TMap<FName, int32> FirstAcquisition;
-	FOrthogonalAttackPlan Plan;
+	TSharedRef<const FOrthogonalAttackPlan> Plan = MakeShared<FOrthogonalAttackPlan>();
 	TWeakObjectPtr<UAbilitySystemComponent> AbilitySystem;
 	FDelegateHandle TagHandle;
 	uint32 Revision = 0;

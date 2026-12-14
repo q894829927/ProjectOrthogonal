@@ -4,7 +4,11 @@ UE 5.9 斜俯视 3D 动作肉鸽。按 `Alt + P` 开始四波挑战。用 WASD �
 
 紫色标记提示敌人即将出现的位置。追击者的橙色内圈追上红色外圈前，走出范围即可躲避。金色射手会直接发射橙色能量弹，看到弹体后横移，或利用训练靶挡弹。受伤后红色箭头提示来袭方向，脚下青色保护圈亮起时可穿过小怪脱困。
 
-四波依次有 1、3、6、10 只敌人，其中射手分别有 0、1、2、3 只。追击者需命中 4 发，射手需 3 发。波间不回血。训练靶不计入清场，通关后可留下练习，从左到右分别需命中 3、7、20 发。
+前三波清场后暂停。单击道具或按 `1`、`2`、`3` 领取，按 `0` 放弃。第四波获胜后保留道具练靶。按 `R` 随时重开，清空本局道具。
+
+[波间三选一](images/Orthogonal-波间三选一.png) · [再次遇到同一道具](images/Orthogonal-重复候选.png) · [穿透、弹射与分裂](images/Orthogonal-穿透弹射分裂.png)
+
+四波依次有 1、3、6、10 只敌人，其中射手分别有 0、1、2、3 只。波间不回血。基础攻击击败追击者需 4 发，射手需 3 发。训练靶不计入清场，从左到右分别需 3、7、20 发基础攻击。
 
 [第四波远近混战](images/Orthogonal-射手直射.png) · [受击反馈](images/Orthogonal-受击反馈.png) · [群体脱困](images/Orthogonal-群体脱困.png) · [追击者攻击预警](images/Orthogonal-追击者.png) · [训练靶实机截图](images/Orthogonal-GAS-训练靶.png) · [侧向擦边命中](images/Orthogonal-受击边缘.png)
 
@@ -14,13 +18,14 @@ UE 5.9 斜俯视 3D 动作肉鸽。按 `Alt + P` 开始四波挑战。用 WASD �
 
 ## 当前设计
 
-**[v0.0.0.8 被动道具系统](Orthogonal-道具系统技术架构-v0.0.0.8.md)**　第一步已实现[五件道具](../Content/Combat/Items)、玩家库存和攻击方案预览。实际射击仍为基础单发，波间选择尚未接入。
+**[v0.0.0.8 被动道具系统](Orthogonal-道具系统技术架构-v0.0.0.8.md)**　[五件道具](../Content/Combat/Items)均已接入实战。子弹优先穿透，无法穿透或撞墙时尝试弹射。分裂子弹继承剩余次数，分别消耗。震荡只伤害无遮挡的其他目标。
 
-### 在练习场预览构筑
+### 在练习场调试构筑
 
 按 `Alt + P` 进入试玩，按键盘上 `Esc` 下方的波浪号键打开控制台，逐条执行以下命令。在输出日志中查看结果。
 
 ```text
+Orthogonal.Items seed 42
 Orthogonal.Items list
 Orthogonal.Items add Multishot
 Orthogonal.Items add Pierce 2
@@ -29,7 +34,9 @@ Orthogonal.Items remove Pierce 1
 Orthogonal.Items clear
 ```
 
-在 `show` 这一步，基础攻击力为 15 时应预览到 3 枚弹体，每枚 10.5 点伤害、额外穿透 2 个目标。移走一份后剩 1 次穿透。`clear` 重置库存和展示顺序，`R` 重新开局。也可以尝试 `Ricochet`、`Split`、`Shockwave`。调试命令仅用于开发，不发放获得收益。
+以上组合每次射出 3 枚子弹，每枚 10.5 点伤害、额外穿透 2 个目标。移走一份后剩 1 次穿透。也可以添加 `Ricochet`、`Split`、`Shockwave`。调试增减不发放奖励收益。
+
+开局执行 `Orthogonal.Items seed 42`，前三次分别选 `2`、`1`、`1`，可以复现穿透、弹射、分裂。种子只影响之后的抽取。`Orthogonal.Items debug` 开关命中诊断，`show` 查看当前构筑。
 
 ### 玩法设计文档
 

@@ -45,11 +45,11 @@ void UOrthogonalInventoryComponent::HandleTagsChanged(FGameplayTag Tag, int32 Ne
 	FOrthogonalAttackPlan Next;
 	FString Error;
 	if (!ensureMsgf(FOrthogonalAttackPlan::TryBuild(Items, ActiveTags(), Next, Error), TEXT("%s"), *Error)
-		|| Next == Plan)
+		|| Next == *Plan)
 	{
 		return;
 	}
-	Plan = MoveTemp(Next);
+	Plan = MakeShared<FOrthogonalAttackPlan>(MoveTemp(Next));
 	++Revision;
 	OnChanged.Broadcast();
 }
@@ -110,7 +110,7 @@ bool UOrthogonalInventoryComponent::ApplyChange(UOrthogonalItemDefinition* Defin
 	if (!FOrthogonalAttackPlan::TryBuild(NextItems, ActiveTags(), NextPlan, Error)) return false;
 	if (!OriginalOrder) FirstAcquisition.Add(ItemId, FirstAcquisition.Num());
 	Items = MoveTemp(NextItems);
-	Plan = MoveTemp(NextPlan);
+	Plan = MakeShared<FOrthogonalAttackPlan>(MoveTemp(NextPlan));
 	++Revision;
 	if (Reason == EOrthogonalItemChange::Reward)
 	{
@@ -129,7 +129,7 @@ bool UOrthogonalInventoryComponent::Clear()
 	TGuardValue<bool> Guard(bChanging, true);
 	Items.Reset();
 	FirstAcquisition.Reset();
-	Plan = FOrthogonalAttackPlan();
+	Plan = MakeShared<FOrthogonalAttackPlan>();
 	++Revision;
 	OnChanged.Broadcast();
 	return true;

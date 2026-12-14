@@ -6,6 +6,54 @@
 #include "NativeGameplayTags.h"
 
 UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_Data_Damage, "Data.Damage");
+DEFINE_LOG_CATEGORY_STATIC(LogOrthogonalCombat, Log, All);
+
+uint64 FOrthogonalAttack::NextId()
+{
+	check(IsInGameThread());
+	static uint64 LastId = 0;
+	return ++LastId;
+}
+
+void FOrthogonalAttack::ScaleDamage(float Multiplier)
+{
+	Damage *= Multiplier;
+	AppliedMultiplier *= Multiplier;
+}
+
+FOrthogonalAttack FOrthogonalAttack::MakeBranch(AActor* Carrier, const FVector& Start, float Multiplier, uint64 TriggerEventId) const
+{
+	// Sibling projectiles share the shot, but only a triggered branch inherits a parent.
+	FOrthogonalAttack Branch = *this;
+	Branch.BranchId = NextId();
+	Branch.ParentEventId = TriggerEventId;
+	Branch.ParentBranchId = TriggerEventId ? BranchId : 0;
+	Branch.ParentCauser = TriggerEventId ? Causer : TObjectKey<AActor>();
+	Branch.Causer = Carrier;
+	Branch.Origin = Start;
+	Branch.Context = Context.Duplicate();
+	Branch.Context.Get()->SetEffectCauser(Carrier);
+	Branch.Context.AddOrigin(Start);
+	Branch.ScaleDamage(Multiplier);
+	return Branch;
+}
+
+FOrthogonalAttack FOrthogonalAttack::MakeProjectile(AActor& Bolt, float Multiplier, uint64 TriggerEventId) const
+{
+	FOrthogonalAttack Branch = MakeBranch(&Bolt, Bolt.GetActorLocation(), Multiplier, TriggerEventId);
+	Branch.Kind = EOrthogonalAttackKind::Projectile;
+	Branch.Direction = Bolt.GetActorForwardVector().GetSafeNormal2D();
+	return Branch;
+}
+
+FOrthogonalAttack FOrthogonalAttack::MakeArea(const FVector& Center, float Multiplier, uint64 TriggerEventId) const
+{
+	FOrthogonalAttack Branch = MakeBranch(nullptr, Center, Multiplier, TriggerEventId);
+	Branch.Kind = EOrthogonalAttackKind::Area;
+	Branch.Direction = FVector::ZeroVector;
+	Branch.KnockbackDistance = 0.f;
+	return Branch;
+}
 
 UOrthogonalDamageEffect::UOrthogonalDamageEffect()
 {
@@ -33,13 +81,24 @@ void UOrthogonalAbilitySystemComponent::InitializeCombatant(float StartingHealth
 FOrthogonalAttack UOrthogonalAbilitySystemComponent::CaptureAttack(AActor& Causer) const
 {
 	FOrthogonalAttack Attack;
+	Attack.AttackId = FOrthogonalAttack::NextId();
+	Attack.BranchId = FOrthogonalAttack::NextId();
+	Attack.Kind = &Causer == GetAvatarActor() ? EOrthogonalAttackKind::Direct : EOrthogonalAttackKind::Projectile;
+	Attack.Origin = Causer.GetActorLocation();
 	Attack.Context = MakeEffectContext();
 	Attack.Context.AddInstigator(GetAvatarActor(), &Causer);
+	Attack.Context.AddOrigin(Attack.Origin);
 	Attack.Originator = GetAvatarActor();
+	Attack.Instigator = GetAvatarActor();
 	Attack.Causer = &Causer;
 	Attack.CreditOwner = GetOwnerActor();
 	Attack.Damage = Stats->GetAttackPower();
 	return Attack;
+}
+
+bool UOrthogonalAbilitySystemComponent::IsAlive() const
+{
+	return LifeState == ELifeState::Alive && IsValid(GetAvatarActor()) && IsValid(Stats.Get()) && Stats->GetHealth() > 0.f;
 }
 
 bool UOrthogonalAbilitySystemComponent::IsProtected() const
@@ -47,43 +106,60 @@ bool UOrthogonalAbilitySystemComponent::IsProtected() const
 	return ProtectedUntil > 0. && GetWorld()->GetTimeSeconds() < ProtectedUntil;
 }
 
-void UOrthogonalAbilitySystemComponent::ReceiveHit(const FOrthogonalAttack& Attack, const FHitResult& Hit)
+FOrthogonalHitResult UOrthogonalAbilitySystemComponent::ReceiveHit(const FOrthogonalAttack& Attack, const FHitResult& Contact)
 {
-	if (LifeState != ELifeState::Alive || Stats->GetHealth() <= 0.f || IsProtected())
+	FOrthogonalHitResult Result;
+	if (!IsAlive())
 	{
-		return;
+		return Result;
+	}
+	if (IsProtected())
+	{
+		Result.Status = EOrthogonalHitStatus::Protected;
+		return Result;
 	}
 
 	// One context per target. Future piercing hits must not overwrite earlier impact data.
-	FOrthogonalHit Result;
-	Result.Attack = Attack;
-	Result.Attack.Context = Attack.Context.Duplicate();
-	Result.Attack.Context.AddHitResult(Hit, true);
-	Result.Target = GetAvatarActor();
-	const float Before = Stats->GetHealth();
-	FGameplayEffectSpec Spec(GetDefault<UOrthogonalDamageEffect>(), Result.Attack.Context, 1.f);
+	FOrthogonalHit& Hit = Result.Hit;
+	Hit.Attack = Attack;
+	Hit.Attack.Context = Attack.Context.Duplicate();
+	Hit.Attack.Context.AddHitResult(Contact, true);
+	Hit.Attack.Context.AddOrigin(Attack.Origin);
+	Hit.Target = GetAvatarActor();
+	Hit.HealthBefore = Stats->GetHealth();
+	FGameplayEffectSpec Spec(GetDefault<UOrthogonalDamageEffect>(), Hit.Attack.Context, 1.f);
 	Spec.SetSetByCallerMagnitude(TAG_Data_Damage, FMath::Max(0.f, Attack.Damage));
 	if (!ApplyGameplayEffectSpecToSelf(Spec).WasSuccessfullyApplied())
 	{
-		return;
+		Result.Status = EOrthogonalHitStatus::ApplyFailed;
+		UE_LOG(LogOrthogonalCombat, Log, TEXT("Damage application rejected: target=%s attack=%llu branch=%llu"),
+			*GetNameSafe(GetAvatarActor()), Attack.AttackId, Attack.BranchId);
+		return Result;
 	}
 
-	Result.HealthAfter = Stats->GetHealth();
-	Result.HealthLost = Before - Result.HealthAfter;
-	const bool bLethal = Result.HealthAfter <= 0.f;
+	Result.Status = EOrthogonalHitStatus::Accepted;
+	Hit.EventId = FOrthogonalAttack::NextId();
+	Hit.ParentEventId = Attack.ParentEventId;
+	Hit.HealthAfter = Stats->GetHealth();
+	Hit.HealthLost = Hit.HealthBefore - Hit.HealthAfter;
+	const bool bLethal = Hit.HealthAfter <= 0.f;
 	if (bLethal)
 	{
 		LifeState = ELifeState::PendingDeath;
 	}
-	if (Result.HealthLost > 0.f && ProtectionDuration > 0.f)
+	if (Hit.HealthLost > 0.f)
 	{
+		Hit.DamageEventId = FOrthogonalAttack::NextId();
 		// Protect against another attacker in this frame, including nested hit callbacks.
-		ProtectedUntil = GetWorld()->GetTimeSeconds() + ProtectionDuration;
+		if (ProtectionDuration > 0.f)
+		{
+			ProtectedUntil = GetWorld()->GetTimeSeconds() + ProtectionDuration;
+		}
 	}
-	OnHit.Broadcast(Result);
-	if (Result.HealthLost > 0.f)
+	OnHit.Broadcast(Hit);
+	if (Hit.HealthLost > 0.f)
 	{
-		OnDamageReceived.Broadcast(Result);
+		OnDamageReceived.Broadcast(Hit);
 	}
 
 	// Finish on-hit reactions before committing the lethal hit. A saved target grants no kill.
@@ -92,16 +168,20 @@ void UOrthogonalAbilitySystemComponent::ReceiveHit(const FOrthogonalAttack& Atta
 		if (Stats->GetHealth() > 0.f)
 		{
 			LifeState = ELifeState::Alive;
-			return;
+			return Result;
 		}
 		LifeState = ELifeState::Dead;
 		ProtectedUntil = 0.;
-		OnDeath.Broadcast(Result);
+		Result.bKilled = true;
+		Hit.DeathEventId = FOrthogonalAttack::NextId();
+		OnDeath.Broadcast(Hit);
 		AActor* Credit = Attack.CreditOwner.ResolveObjectPtr();
 		if (auto* Source = Cast<UOrthogonalAbilitySystemComponent>(
 			UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(Credit)))
 		{
-			Source->OnKill.Broadcast(Result);
+			Hit.KillEventId = FOrthogonalAttack::NextId();
+			Source->OnKill.Broadcast(Hit);
 		}
 	}
+	return Result;
 }

@@ -25,7 +25,9 @@ namespace
 			return false;
 		}
 		Time = C / (-B + FMath::Sqrt(Discriminant));
-		return Time <= 1.;
+		if (Time > 1. + UE_DOUBLE_SMALL_NUMBER) return false;
+		Time = FMath::Min(Time, 1.);
+		return true;
 	}
 }
 
@@ -40,10 +42,36 @@ UOrthogonalHurtboxComponent::UOrthogonalHurtboxComponent()
 	SetCanEverAffectNavigation(false);
 }
 
+bool UOrthogonalHurtboxComponent::ContainsProjectile(const FVector& Center, float Radius) const
+{
+	const FVector Extent = GetScaledBoxExtent();
+	const FVector Offset = Center - GetComponentLocation();
+	return FMath::Abs(Offset.Z) <= Extent.Z + Radius
+		&& (FVector2D(Offset) / FVector2D(Extent.X + Radius, Extent.Y + Radius)).SizeSquared() <= 1. + UE_KINDA_SMALL_NUMBER;
+}
+
+void UOrthogonalProjectileCollision::RefreshContacts()
+{
+	Contacts.RemoveAllSwap([this](const auto& Weak)
+	{
+		const auto* Shape = Weak.Get();
+		return !Shape || !Shape->ContainsProjectile(GetComponentLocation(), GetScaledSphereRadius());
+	});
+}
+
+bool UOrthogonalProjectileCollision::Excludes(const AActor* Target) const
+{
+	return LastTarget.Get() == Target || Contacts.ContainsByPredicate([Target](const auto& Weak)
+	{
+		return Weak.IsValid() && Weak->GetOwner() == Target;
+	});
+}
+
 bool UOrthogonalHurtboxComponent::Sweep(const UWorld& World, const FVector& Start,
 	const FVector& Delta, float Radius, EOrthogonalHurtboxRole SourceRole, const FCollisionQueryParams& Params, FHitResult& OutHit)
 {
 	TArray<FHitResult> Candidates;
+	FOrthogonalQueryStats::Record();
 	World.SweepMultiByObjectType(Candidates, Start, Start + Delta, FQuat::Identity,
 		FCollisionObjectQueryParams(HurtboxChannel), FCollisionShape::MakeSphere(Radius), Params);
 
@@ -69,6 +97,7 @@ bool UOrthogonalHurtboxComponent::Sweep(const UWorld& World, const FVector& Star
 		const FVector Location = Start + Delta * Time;
 		// A compensated edge may stick through a thin wall even before this step reaches it.
 		const FVector AxisPoint(Center.X, Center.Y, Location.Z);
+		FOrthogonalQueryStats::Record();
 		if (World.LineTraceTestByObjectType(Location, AxisPoint, FCollisionObjectQueryParams(ECC_WorldStatic), Params))
 		{
 			continue;
@@ -113,12 +142,18 @@ bool UOrthogonalProjectileCollision::MoveComponentImpl(const FVector& Delta, con
 
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(OrthogonalHurtbox), false, GetOwner());
 	Params.AddIgnoredActor(GetOwner()->GetOwner());
+	if (LastTarget.IsValid()) Params.AddIgnoredActor(LastTarget.Get());
+	for (const auto& Contact : Contacts)
+	{
+		if (Contact.IsValid()) Params.AddIgnoredActor(Contact->GetOwner());
+	}
 	FHitResult TargetHit;
 	const bool bTarget = UOrthogonalHurtboxComponent::Sweep(*GetWorld(), GetComponentLocation(),
 		Step, GetScaledSphereRadius(), SourceRole, Params, TargetHit);
 
 	// Leave wall detection to the native sphere. A nearer wall takes precedence over a target.
 	const float Fraction = bTarget ? TargetHit.Time : 1.f;
+	if (Fraction > 0.f) FOrthogonalQueryStats::Record();
 	const bool bMoved = Super::MoveComponentImpl(Step * Fraction, NewRotation, true, OutHit, MoveFlags, Teleport);
 	if (bTarget && OutHit)
 	{

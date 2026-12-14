@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "Math/RandomStream.h"
 #include "OrthogonalCombatRoom.generated.h"
 
 class AOrthogonalCharacter;
@@ -16,10 +17,11 @@ struct FOrthogonalHit;
 UENUM(BlueprintType)
 enum class EOrthogonalRoomPhase : uint8
 {
-	Waiting, Warning, Fighting, Intermission, Victory, Defeat
+	Waiting, Warning, Fighting, RewardChoice, Intermission, Victory, Defeat
 };
 
 DECLARE_MULTICAST_DELEGATE_OneParam(FOrthogonalEnemySpawned, AOrthogonalChaser&);
+DECLARE_MULTICAST_DELEGATE(FOrthogonalOfferChanged);
 
 UCLASS()
 class PROJECTORTHOGONAL_API AOrthogonalCombatRoom : public AActor
@@ -32,6 +34,19 @@ public:
 	void Start(AOrthogonalCharacter* Player);
 	void RegisterHostileBolt(AOrthogonalBolt& Bolt);
 	const TArray<TObjectPtr<UOrthogonalItemDefinition>>& GetItemPool() const { return ItemPool; }
+	const TArray<TObjectPtr<UOrthogonalItemDefinition>>& GetChoices() const { return Choices; }
+	void SetRewardSeed(int32 Seed) { RewardStream.Initialize(Seed); }
+	int32 GetRewardSeed() const { return RewardStream.GetInitialSeed(); }
+
+	UFUNCTION(BlueprintPure, Category="Encounter")
+	int32 GetOfferId() const { return Phase == EOrthogonalRoomPhase::RewardChoice ? LastOfferId : 0; }
+
+	// Choice is a zero-based slot in this room's current offer. INDEX_NONE declines it.
+	UFUNCTION(BlueprintCallable, Category="Encounter")
+	bool TryResolveOffer(int32 OfferId, int32 Choice);
+
+	FOrthogonalOfferChanged OnOfferChanged;
+
 #if WITH_EDITOR
 	virtual EDataValidationResult IsDataValid(FDataValidationContext& Context) const override;
 #endif
@@ -53,18 +68,28 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 private:
+	friend class FOrthogonalRoomTest;
+
 	void BeginWave();
 	void WarnSpawns();
 	void SpawnMarkedEnemies();
 	bool CanSpawnAt(const FVector& Position) const;
 	void HandleEnemyDeath(const FOrthogonalHit& Hit);
-	void HandlePlayerDeath(const FOrthogonalHit& Hit);
+	void HandlePlayerDeath();
 	void ClearHostileBolts();
+	void FinishWave();
+	void DrawChoices();
+	void BeginIntermission();
+	void CloseOffer();
 
 	UPROPERTY(EditInstanceOnly, Category="Encounter")
 	TArray<TObjectPtr<UOrthogonalItemDefinition>> ItemPool;
+
+	UPROPERTY(Transient, VisibleInstanceOnly, BlueprintReadOnly, Category="Encounter", meta=(AllowPrivateAccess="true"))
+	TArray<TObjectPtr<UOrthogonalItemDefinition>> Choices;
 
 	UPROPERTY(EditInstanceOnly, Category="Encounter", meta=(ExactClass))
 	TObjectPtr<UOrthogonalChaserData> ChaserData;
@@ -95,6 +120,11 @@ private:
 	TArray<TWeakObjectPtr<AOrthogonalChaser>> Enemies;
 	TArray<TWeakObjectPtr<AOrthogonalBolt>> HostileBolts;
 	EOrthogonalRoomPhase Phase = EOrthogonalRoomPhase::Waiting;
+	FRandomStream RewardStream;
+	int32 LastOfferId = 0;
+	int32 SpawnCounter = 0;
+	bool bPendingClear = false;
+	bool bResolvingOffer = false;
 	int32 WaveIndex = INDEX_NONE;
 	int32 Pending = 0;
 	int32 Marked = 0;
