@@ -6,7 +6,7 @@
 
 - 这是 UE 5.9 的斜俯视 3D 动作肉鸽。先打磨移动、瞄准、射击和被动道具联动。默认射击不减速，开局暂不加冲刺和主动道具。
 - 道具通过共用规则自然联动，避免只改数值的重复道具，不做固定配方或联动统计。设计以两阶段文档为准，重叠部分采用第二阶段修订。早期提案和道具表供参考。
-- [练习场](Content/Maps/L_Practice.umap)使用 Manny 和 Enhanced Input。[C++ 模块](Source/ProjectOrthogonal)中，`OrthogonalCharacter` 负责移动、镜头与发射，`OrthogonalAnimInstance` 提供动画参数，`OrthogonalBolt` 处理命中。GAS 已启用，当前仍用 `ApplyPointDamage`。
+- [练习场](Content/Maps/L_Practice.umap)使用 Manny 和 Enhanced Input。[C++ 模块](Source/ProjectOrthogonal)中，`OrthogonalCharacter` 负责移动、镜头与发射，`OrthogonalAnimInstance` 提供动画参数，`OrthogonalBolt` 处理碰撞。角色和训练靶通过 `OrthogonalAbilitySystemComponent` 与 `OrthogonalAttributeSet` 结算伤害。
 
 ## UE 5.9 工程实现
 
@@ -35,7 +35,7 @@ $build = 'E:\Unreal engine\UE_5.9\Engine\Build\BatchFiles\Build.bat'
 ```
 
 - **构建**　编辑器运行时，适合热更新的 C++ 实现改动可用 Live Coding。反射声明或模块依赖变更需验证常规构建。构造默认值变更应复查已有蓝图和实例是否生效。保留用户未保存的工作。
-- **自动化**　核心计算优先用 UE 自动化测试覆盖。随功能落地验证同帧多次致死只确认一次死亡、复活不发死亡奖励、弹体销毁后延迟伤害仍正确归属。修改联动规则时覆盖重复路径去重和独立命中分别触发。
+- **自动化**　修改战斗结算或弹体时，在编辑器控制台执行 `Automation RunTests ProjectOrthogonal.Combat`。现有[用例](Source/ProjectOrthogonal/OrthogonalCombatTests.cpp)覆盖实际扣血、同帧重复致死、命中时救回、载体销毁后的归属及近距离碰撞。新增联动时覆盖重复路径去重和独立命中分别触发。
 - **试玩**　在练习场按 `Alt + P` 进行 PIE 试玩。按改动检查移动射击、瞄准、贴墙碰撞或受击表现。调整弹道高度或护栏时，复查四面墙的命中闪光与可见边缘。
 - **交付**　分别报告实际完成的编译、自动化测试和 PIE 验证。仅改文档或版本信息时检查差异、链接、版本及 Git 状态即可。
 

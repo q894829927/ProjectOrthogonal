@@ -1,10 +1,12 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "AbilitySystemInterface.h"
 #include "GameFramework/Character.h"
 #include "OrthogonalCharacter.generated.h"
 
 class AOrthogonalBolt;
+class UOrthogonalAbilitySystemComponent;
 class UInputAction;
 class UInputMappingContext;
 class USoundBase;
@@ -12,16 +14,18 @@ class UStaticMeshComponent;
 struct FInputActionValue;
 
 UCLASS()
-class PROJECTORTHOGONAL_API AOrthogonalCharacter : public ACharacter
+class PROJECTORTHOGONAL_API AOrthogonalCharacter : public ACharacter, public IAbilitySystemInterface
 {
 	GENERATED_BODY()
 
 public:
 	AOrthogonalCharacter();
+	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
 	virtual void CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult) override;
 	virtual void Tick(float DeltaSeconds) override;
 
 protected:
+	virtual void BeginPlay() override;
 	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
 
 private:
@@ -29,6 +33,12 @@ private:
 	void SetFiring(const FInputActionValue& Value);
 	void AimAtCursor(APlayerController& Player);
 	void Shoot();
+
+	UPROPERTY(VisibleAnywhere, Category="Combat")
+	TObjectPtr<UOrthogonalAbilitySystemComponent> AbilitySystem;
+
+	UPROPERTY(EditDefaultsOnly, Category="Combat", meta=(ClampMin="0"))
+	float BaseAttackPower = 15.f;
 
 	UPROPERTY(VisibleAnywhere, Category="Combat")
 	TObjectPtr<UStaticMeshComponent> FocusOrb;

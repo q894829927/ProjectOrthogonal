@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "OrthogonalAbilitySystemComponent.h"
 #include "OrthogonalBolt.generated.h"
 
 class UProjectileMovementComponent;
@@ -16,7 +17,7 @@ class PROJECTORTHOGONAL_API AOrthogonalBolt : public AActor
 
 public:
 	AOrthogonalBolt();
-	void MoveToHands(const FVector& Destination);
+	void Launch(const FOrthogonalAttack& InAttack, const FVector& Destination);
 
 private:
 	UFUNCTION()
@@ -37,6 +38,5 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category="Combat")
 	TObjectPtr<USoundBase> SparkSound;
 
-	UPROPERTY(EditDefaultsOnly, Category="Combat", meta=(ClampMin="0"))
-	float Damage = 15.f;
+	FOrthogonalAttack Attack;
 };

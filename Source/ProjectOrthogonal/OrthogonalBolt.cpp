@@ -3,7 +3,7 @@
 #include "Components/SphereComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
-#include "GameFramework/DamageType.h"
+#include "AbilitySystemGlobals.h"
 #include "GameFramework/ProjectileMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInterface.h"
@@ -51,8 +51,9 @@ AOrthogonalBolt::AOrthogonalBolt()
 	SparkSound = Spark.Object;
 }
 
-void AOrthogonalBolt::MoveToHands(const FVector& Destination)
+void AOrthogonalBolt::Launch(const FOrthogonalAttack& InAttack, const FVector& Destination)
 {
+	Attack = InAttack;
 	// Sweep from inside the capsule so a wall between the player and the hands still blocks the shot.
 	Collider->IgnoreActorWhenMoving(GetOwner(), true);
 	FHitResult Hit;
@@ -66,10 +67,10 @@ void AOrthogonalBolt::MoveToHands(const FVector& Destination)
 void AOrthogonalBolt::Impact(const FHitResult& Hit)
 {
 	Collider->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	if (AActor* Target = Hit.GetActor())
+	if (auto* Target = Cast<UOrthogonalAbilitySystemComponent>(
+		UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(Hit.GetActor())))
 	{
-		UGameplayStatics::ApplyPointDamage(Target, Damage, GetActorForwardVector(), Hit,
-			GetInstigatorController(), this, UDamageType::StaticClass());
+		Target->ReceiveHit(Attack, Hit);
 	}
 	Tail->SetVisibility(false);
 	// The swept sphere stops one radius short. Center the flash on the surface even at a grazing angle.

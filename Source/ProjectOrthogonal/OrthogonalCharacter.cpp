@@ -1,6 +1,7 @@
 #include "OrthogonalCharacter.h"
 
 #include "OrthogonalBolt.h"
+#include "OrthogonalAbilitySystemComponent.h"
 #include "Animation/AnimInstance.h"
 #include "Camera/CameraTypes.h"
 #include "Components/CapsuleComponent.h"
@@ -24,6 +25,7 @@
 AOrthogonalCharacter::AOrthogonalCharacter()
 {
 	PrimaryActorTick.bCanEverTick = true;
+	AbilitySystem = CreateDefaultSubobject<UOrthogonalAbilitySystemComponent>(TEXT("AbilitySystem"));
 	bUseControllerRotationYaw = false;
 	GetCapsuleComponent()->InitCapsuleSize(40.f, 96.f);
 	UCharacterMovementComponent* Movement = GetCharacterMovement();
@@ -60,6 +62,17 @@ AOrthogonalCharacter::AOrthogonalCharacter()
 	PlayerMapping = Mapping.Object;
 	MoveAction = MoveKey.Object;
 	FireAction = FireKey.Object;
+}
+
+UAbilitySystemComponent* AOrthogonalCharacter::GetAbilitySystemComponent() const
+{
+	return AbilitySystem;
+}
+
+void AOrthogonalCharacter::BeginPlay()
+{
+	Super::BeginPlay();
+	AbilitySystem->InitializeCombatant(100.f, BaseAttackPower);
 }
 
 void AOrthogonalCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
@@ -149,7 +162,7 @@ void AOrthogonalCharacter::Shoot()
 	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 	const FVector Origin = GetActorLocation() + FVector::UpVector * FocusOrb->GetRelativeLocation().Z;
 	auto* Bolt = GetWorld()->SpawnActor<AOrthogonalBolt>(BoltClass, Origin, GetActorRotation(), Params);
-	Bolt->MoveToHands(FocusOrb->GetComponentLocation());
+	Bolt->Launch(AbilitySystem->CaptureAttack(*Bolt), FocusOrb->GetComponentLocation());
 	UGameplayStatics::PlaySound2D(this, PulseSound, .34f, FMath::FRandRange(.96f, 1.04f));
 }
 

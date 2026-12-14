@@ -1,6 +1,8 @@
 # Project Orthogonal 项目文档
 
-UE 5.9 斜俯视 3D 动作肉鸽。当前可玩的内容是 Manny 的移动与射击练习场。
+UE 5.9 斜俯视 3D 动作肉鸽。练习场支持 Manny 八向移动、鼠标瞄准和连续射击。按 `Alt + P` 开始试玩，从左到右的三个训练靶分别需要命中 3、7、20 发。
+
+[训练靶实机截图](images/Orthogonal-GAS-训练靶.png)
 
 [打开工程](../ProjectOrthogonal.uproject) · [查看操作、参数与开发记录](开发记录.md) · [四向命中实测](images/Orthogonal-练习场四向命中.png) · [初版实机截图](images/Orthogonal-Manny-实机预览.png)
 
