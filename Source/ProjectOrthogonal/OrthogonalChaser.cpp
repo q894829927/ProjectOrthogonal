@@ -275,11 +275,9 @@ void AOrthogonalChaser::Tick(float DeltaSeconds)
 	if (Phase == EPhase::Windup)
 	{
 		TimeLeft -= DeltaSeconds;
-		UpdateAim();
 		if (TimeLeft <= 0.f)
 		{
-			Phase = EPhase::Recover;
-			TimeLeft = Data->RecoveryTime + RecoveryDelay;
+			StartRecovery();
 			Strike();
 		}
 		return;
@@ -313,10 +311,10 @@ void AOrthogonalChaser::Tick(float DeltaSeconds)
 	Engage(Direction, Distance, Crowd, bPushed || bSeparating ? 0.f : Step);
 }
 
-void AOrthogonalChaser::StartWindup()
+void AOrthogonalChaser::StartRecovery()
 {
-	Phase = EPhase::Windup;
-	TimeLeft = Data->WindupTime;
+	Phase = EPhase::Recover;
+	TimeLeft = Data->RecoveryTime + RecoveryDelay;
 }
 
 void AOrthogonalChaser::Engage(const FVector& Direction, float Distance, const FCrowd& Crowd, float Step)
@@ -326,7 +324,8 @@ void AOrthogonalChaser::Engage(const FVector& Direction, float Distance, const F
 	{
 		if (Crowd.bCanWindUp)
 		{
-			StartWindup();
+			Phase = EPhase::Windup;
+			TimeLeft = Data->WindupTime;
 			WarningRing->ShowStrike(0.f, 0.f);
 		}
 		else if (Step > 0.f && !Side.IsNearlyZero())
@@ -342,7 +341,10 @@ void AOrthogonalChaser::Engage(const FVector& Direction, float Distance, const F
 
 void AOrthogonalChaser::HideWarning()
 {
-	WarningRing->SetVisibility(false);
+	if (WarningRing)
+	{
+		WarningRing->SetVisibility(false);
+	}
 }
 
 void AOrthogonalChaser::OnDefeated()

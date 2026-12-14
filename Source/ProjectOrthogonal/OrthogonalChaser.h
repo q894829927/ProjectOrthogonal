@@ -45,10 +45,7 @@ protected:
 
 	virtual void Engage(const FVector& Direction, float Distance, const FCrowd& Crowd, float Step);
 	virtual void Reposition(const FVector& Direction, float Distance, float Step) {}
-	virtual void UpdateAim() {}
-	virtual void Strike();
-	virtual void HideWarning();
-	void StartWindup();
+	void StartRecovery();
 	void MoveAlongFloor(const FVector& Delta);
 
 	UPROPERTY(Transient)
@@ -64,6 +61,8 @@ protected:
 private:
 	FCrowd ReadCrowd(const FVector& Direction, bool bInRange);
 	bool CanReachPlayer() const;
+	void Strike();
+	void HideWarning();
 	void SetPassThrough(bool bEnabled);
 	void OnDefeated();
 	void UpdateVisuals();

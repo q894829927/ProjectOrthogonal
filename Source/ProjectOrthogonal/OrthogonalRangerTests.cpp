@@ -17,7 +17,7 @@ IMPLEMENT_COMPLEX_AUTOMATION_TEST(FOrthogonalRangerTest, "ProjectOrthogonal.Comb
 
 void FOrthogonalRangerTest::GetTests(TArray<FString>& Names, TArray<FString>& Commands) const
 {
-	Names = { TEXT("Stationary"), TEXT("LockedSidestep"), TEXT("Interrupted"), TEXT("SourceGone"),
+	Names = { TEXT("DirectFire"), TEXT("Sidestep"), TEXT("ClearShot"), TEXT("SourceGone"),
 		TEXT("AllyAndCover"), TEXT("FixedRange"), TEXT("KnockbackSweep") };
 	Commands = Names;
 }
@@ -143,16 +143,6 @@ bool FOrthogonalRangerTest::RunTest(const FString& Parameters)
 		return true;
 	}
 
-	Ranger->SetTarget(Player);
-	for (int32 Frame = 0; Frame < 100 && !Ranger->IsWindingUp(); ++Frame)
-	{
-		Advance(1);
-	}
-	if (!TestTrue(TEXT("Ranger telegraphs the shot"), Ranger->IsWindingUp()))
-	{
-		return false;
-	}
-	Advance(35); // 0.70 seconds into the 0.95 s warning, after aim locks.
 	auto HasBolt = [World]()
 	{
 		for (TActorIterator<AOrthogonalBolt> It(World); It; ++It)
@@ -161,35 +151,49 @@ bool FOrthogonalRangerTest::RunTest(const FString& Parameters)
 		}
 		return false;
 	};
-	TestTrue(TEXT("Aim is still visible before launch"), Ranger->IsWindingUp());
-	TestFalse(TEXT("No early bolt"), HasBolt());
-	const bool bInterrupted = Parameters == TEXT("Interrupted");
-	const bool bDodge = Parameters == TEXT("LockedSidestep");
-	if (bInterrupted)
+	Ranger->SetTarget(Player);
+	if (Parameters == TEXT("ClearShot"))
 	{
-		FOrthogonalAttack Fatal = Combat->CaptureAttack(*Player);
-		Fatal.Damage = 45.f;
-		Source->ReceiveHit(Fatal, FHitResult());
-		TestTrue(TEXT("Ranger defeated before release"), Source->IsDead());
+		Player->SetActorLocation(FVector(900, 0, 98.15));
+		Advance(1);
+		TestFalse(TEXT("Outside attack range"), HasBolt());
+		Player->SetActorLocation(FVector(550, 0, 98.15));
+		auto* Dummy = World->SpawnActor<AOrthogonalTrainingTarget>(FVector(300, 0, 0), FRotator::ZeroRotator);
+		Advance(1);
+		TestFalse(TEXT("No shot through cover"), HasBolt());
+		Dummy->Destroy();
+		Advance(1);
+		TestTrue(TEXT("Shoots the first frame the path is clear"), HasBolt());
+		return true;
 	}
-	else if (bDodge)
+
+	Advance(1);
+	TestFalse(TEXT("Ranger skips windup"), Ranger->IsWindingUp());
+	TestTrue(TEXT("Launches a projectile on the first tick"), HasBolt());
+	TestEqual(TEXT("No instant damage"), Hits, 0);
+	const bool bDodge = Parameters == TEXT("Sidestep");
+	if (bDodge)
 	{
 		Player->SetActorLocation(FVector(550, 180, 98.15));
 	}
-	Advance(20);
-	TestEqual(TEXT("Windup releases a real bolt unless interrupted"), HasBolt(), !bInterrupted);
-	TestEqual(TEXT("No instant damage"), Hits, 0);
-	if (Parameters == TEXT("SourceGone"))
+	else if (Parameters == TEXT("SourceGone"))
 	{
 		Ranger->Destroy();
 	}
 	Advance(55);
-	const bool bHit = !bInterrupted && !bDodge;
-	TestEqual(TEXT("Impact count"), Hits, bHit ? 1 : 0);
-	TestEqual(TEXT("Player health"), Stats.GetHealth(), bHit ? 85.f : 100.f);
-	if (bHit)
+	TestEqual(TEXT("Impact count"), Hits, bDodge ? 0 : 1);
+	TestEqual(TEXT("Player health"), Stats.GetHealth(), bDodge ? 100.f : 85.f);
+	if (!bDodge)
 	{
 		TestTrue(TEXT("Bolt pushes along its travel direction"), FMath::IsNearlyEqual(Player->GetActorLocation().X, 578., .2));
+	}
+	if (Parameters == TEXT("DirectFire"))
+	{
+		Advance(79); // 134 ticks (2.68 s) since launch.
+		TestFalse(TEXT("No early follow-up shot"), HasBolt());
+		TestEqual(TEXT("Only one hit during cooldown"), Hits, 1);
+		Advance(4); // Allow the 2.70 s cooldown to expire and the next tick to fire.
+		TestTrue(TEXT("Resumes firing at the original cadence"), HasBolt());
 	}
 	return true;
 }

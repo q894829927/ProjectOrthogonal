@@ -23,7 +23,7 @@ public:
 	UPROPERTY(EditAnywhere, Category="Combat", meta=(ClampMin="1", Units="cm"))
 	float StrikeRadius = 155.f;
 
-	UPROPERTY(EditAnywhere, Category="Combat", meta=(ClampMin="0.05", Units="s"))
+	UPROPERTY(EditAnywhere, Category="Melee", meta=(ClampMin="0.05", Units="s"))
 	float WindupTime = .6f;
 
 	UPROPERTY(EditAnywhere, Category="Combat", meta=(ClampMin="0.05", Units="s"))

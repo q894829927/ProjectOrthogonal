@@ -2,11 +2,11 @@
 
 UE 5.9 斜俯视 3D 动作肉鸽。按 `Alt + P` 开始四波挑战。用 WASD 移动、鼠标瞄准、按住左键连射，按 `R` 从第一波重新开始。
 
-紫色标记提示敌人即将出现的位置。追击者的橙色内圈追上红色外圈前，走出范围即可躲避。金色射手的瞄准线从虚线变成红色实线后，横移可躲开敌弹。受伤后红色箭头提示来袭方向，脚下青色保护圈亮起时可穿过小怪脱困。
+紫色标记提示敌人即将出现的位置。追击者的橙色内圈追上红色外圈前，走出范围即可躲避。金色射手会直接发射橙色能量弹，看到弹体后横移，或利用训练靶挡弹。受伤后红色箭头提示来袭方向，脚下青色保护圈亮起时可穿过小怪脱困。
 
 四波依次有 1、3、6、10 只敌人，其中射手分别有 0、1、2、3 只。追击者需命中 4 发，射手需 3 发。波间不回血。训练靶不计入清场，通关后可留下练习，从左到右分别需命中 3、7、20 发。
 
-[第四波远近混战](images/Orthogonal-远近混战.png) · [受击反馈](images/Orthogonal-受击反馈.png) · [群体脱困](images/Orthogonal-群体脱困.png) · [追击者攻击预警](images/Orthogonal-追击者.png) · [训练靶实机截图](images/Orthogonal-GAS-训练靶.png) · [侧向擦边命中](images/Orthogonal-受击边缘.png)
+[第四波远近混战](images/Orthogonal-射手直射.png) · [受击反馈](images/Orthogonal-受击反馈.png) · [群体脱困](images/Orthogonal-群体脱困.png) · [追击者攻击预警](images/Orthogonal-追击者.png) · [训练靶实机截图](images/Orthogonal-GAS-训练靶.png) · [侧向擦边命中](images/Orthogonal-受击边缘.png)
 
 [打开工程](../ProjectOrthogonal.uproject) · [查看操作、参数与开发记录](开发记录.md) · [四向命中实测](images/Orthogonal-练习场四向命中.png) · [初版实机截图](images/Orthogonal-Manny-实机预览.png)
 
