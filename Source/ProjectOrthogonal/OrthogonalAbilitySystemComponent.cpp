@@ -2,6 +2,7 @@
 
 #include "OrthogonalAttributeSet.h"
 #include "AbilitySystemGlobals.h"
+#include "Engine/World.h"
 #include "NativeGameplayTags.h"
 
 UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_Data_Damage, "Data.Damage");
@@ -17,8 +18,9 @@ UOrthogonalDamageEffect::UOrthogonalDamageEffect()
 	Modifier.ModifierMagnitude = FGameplayEffectModifierMagnitude(Amount);
 }
 
-void UOrthogonalAbilitySystemComponent::InitializeCombatant(float StartingHealth, float StartingAttack)
+void UOrthogonalAbilitySystemComponent::InitializeCombatant(float StartingHealth, float StartingAttack, float HitProtectionSeconds)
 {
+	ProtectionDuration = HitProtectionSeconds;
 	AActor* Owner = GetOwner();
 	InitAbilityActorInfo(Owner, Owner);
 	Stats = NewObject<UOrthogonalAttributeSet>(Owner);
@@ -40,9 +42,14 @@ FOrthogonalAttack UOrthogonalAbilitySystemComponent::CaptureAttack(AActor& Cause
 	return Attack;
 }
 
+bool UOrthogonalAbilitySystemComponent::IsProtected() const
+{
+	return ProtectedUntil > 0. && GetWorld()->GetTimeSeconds() < ProtectedUntil;
+}
+
 void UOrthogonalAbilitySystemComponent::ReceiveHit(const FOrthogonalAttack& Attack, const FHitResult& Hit)
 {
-	if (LifeState != ELifeState::Alive || Stats->GetHealth() <= 0.f)
+	if (LifeState != ELifeState::Alive || Stats->GetHealth() <= 0.f || IsProtected())
 	{
 		return;
 	}
@@ -68,6 +75,11 @@ void UOrthogonalAbilitySystemComponent::ReceiveHit(const FOrthogonalAttack& Atta
 	{
 		LifeState = ELifeState::PendingDeath;
 	}
+	if (Result.HealthLost > 0.f && ProtectionDuration > 0.f)
+	{
+		// Protect against another attacker in this frame, including nested hit callbacks.
+		ProtectedUntil = GetWorld()->GetTimeSeconds() + ProtectionDuration;
+	}
 	OnHit.Broadcast(Result);
 	if (Result.HealthLost > 0.f)
 	{
@@ -83,6 +95,7 @@ void UOrthogonalAbilitySystemComponent::ReceiveHit(const FOrthogonalAttack& Atta
 			return;
 		}
 		LifeState = ELifeState::Dead;
+		ProtectedUntil = 0.;
 		OnDeath.Broadcast(Result);
 		AActor* Credit = Attack.CreditOwner.ResolveObjectPtr();
 		if (auto* Source = Cast<UOrthogonalAbilitySystemComponent>(

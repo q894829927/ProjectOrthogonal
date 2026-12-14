@@ -2,6 +2,7 @@
 
 #include "OrthogonalBolt.h"
 #include "OrthogonalAbilitySystemComponent.h"
+#include "OrthogonalGroundRing.h"
 #include "Animation/AnimInstance.h"
 #include "Camera/CameraTypes.h"
 #include "Components/CapsuleComponent.h"
@@ -11,6 +12,7 @@
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -28,6 +30,9 @@ AOrthogonalCharacter::AOrthogonalCharacter()
 	AbilitySystem = CreateDefaultSubobject<UOrthogonalAbilitySystemComponent>(TEXT("AbilitySystem"));
 	bUseControllerRotationYaw = false;
 	GetCapsuleComponent()->InitCapsuleSize(40.f, 96.f);
+	ProtectionRing = CreateDefaultSubobject<UOrthogonalGroundRing>(TEXT("ProtectionRing"));
+	ProtectionRing->SetupAttachment(RootComponent);
+	ProtectionRing->SetRelativeLocation(FVector(0, 0, -96));
 	UCharacterMovementComponent* Movement = GetCharacterMovement();
 	Movement->bOrientRotationToMovement = false;
 	Movement->MaxWalkSpeed = 480.f;
@@ -58,10 +63,12 @@ AOrthogonalCharacter::AOrthogonalCharacter()
 	static ConstructorHelpers::FObjectFinder<UInputMappingContext> Mapping(TEXT("/Game/Input/IMC_Player"));
 	static ConstructorHelpers::FObjectFinder<UInputAction> MoveKey(TEXT("/Game/Input/IA_Move"));
 	static ConstructorHelpers::FObjectFinder<UInputAction> FireKey(TEXT("/Game/Input/IA_Fire"));
+	static ConstructorHelpers::FObjectFinder<UInputAction> RetryKey(TEXT("/Game/Input/IA_Retry"));
 	PulseSound = Pulse.Object;
 	PlayerMapping = Mapping.Object;
 	MoveAction = MoveKey.Object;
 	FireAction = FireKey.Object;
+	RetryAction = RetryKey.Object;
 }
 
 UAbilitySystemComponent* AOrthogonalCharacter::GetAbilitySystemComponent() const
@@ -72,7 +79,9 @@ UAbilitySystemComponent* AOrthogonalCharacter::GetAbilitySystemComponent() const
 void AOrthogonalCharacter::BeginPlay()
 {
 	Super::BeginPlay();
-	AbilitySystem->InitializeCombatant(100.f, BaseAttackPower);
+	AbilitySystem->InitializeCombatant(100.f, BaseAttackPower, HitProtectionSeconds);
+	ProtectionRing->Configure(52.f, true);
+	AbilitySystem->OnDeath.AddWeakLambda(this, [this](const FOrthogonalHit&) { HandleDeath(); });
 }
 
 void AOrthogonalCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
@@ -87,6 +96,7 @@ void AOrthogonalCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInpu
 	Enhanced->BindAction(FireAction, ETriggerEvent::Started, this, &AOrthogonalCharacter::SetFiring);
 	Enhanced->BindAction(FireAction, ETriggerEvent::Completed, this, &AOrthogonalCharacter::SetFiring);
 	Enhanced->BindAction(FireAction, ETriggerEvent::Canceled, this, &AOrthogonalCharacter::SetFiring);
+	Enhanced->BindAction(RetryAction, ETriggerEvent::Started, this, &AOrthogonalCharacter::Retry);
 
 	Player->DefaultMouseCursor = EMouseCursor::None;
 	Player->CurrentMouseCursor = EMouseCursor::None;
@@ -128,13 +138,38 @@ void AOrthogonalCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& View)
 
 void AOrthogonalCharacter::Move(const FInputActionValue& Value)
 {
+	if (AbilitySystem->IsDead())
+	{
+		return;
+	}
 	const FVector2D Input = Value.Get<FVector2D>();
 	AddMovementInput(FVector(Input.Y, Input.X, 0).GetClampedToMaxSize(1.0));
 }
 
 void AOrthogonalCharacter::SetFiring(const FInputActionValue& Value)
 {
-	bFiring = Value.Get<bool>();
+	bFiring = !AbilitySystem->IsDead() && Value.Get<bool>();
+}
+
+void AOrthogonalCharacter::HandleDeath()
+{
+	bFiring = false;
+	GetCharacterMovement()->DisableMovement();
+	FocusOrb->SetVisibility(false);
+	ProtectionRing->SetVisibility(false);
+	// End the attempt without losing the camera or the retry input.
+	for (TActorIterator<AOrthogonalBolt> It(GetWorld()); It; ++It)
+	{
+		if (It->GetOwner() == this)
+		{
+			It->Destroy();
+		}
+	}
+}
+
+void AOrthogonalCharacter::Retry()
+{
+	UGameplayStatics::OpenLevel(this, FName(*UGameplayStatics::GetCurrentLevelName(this)));
 }
 
 void AOrthogonalCharacter::AimAtCursor(APlayerController& Player)
@@ -169,6 +204,11 @@ void AOrthogonalCharacter::Shoot()
 void AOrthogonalCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	ProtectionRing->SetVisibility(AbilitySystem->IsProtected());
+	if (AbilitySystem->IsDead())
+	{
+		return;
+	}
 	if (auto* Player = Cast<APlayerController>(GetController()))
 	{
 		AimAtCursor(*Player);

@@ -5,6 +5,7 @@
 #include "GameFramework/HUD.h"
 #include "OrthogonalGameMode.generated.h"
 
+class AOrthogonalChaser;
 class UOrthogonalAbilitySystemComponent;
 struct FOrthogonalHit;
 
@@ -32,11 +33,16 @@ private:
 		FVector Location;
 		double StartTime;
 		FString Text;
+		bool bPlayer;
 	};
 
 	void ShowDamage(const FOrthogonalHit& Hit);
-	void DrawTrainingFeedback(float Unit);
+	void DrawCombatFeedback(float Unit);
+	void DrawPlayerStatus(float Unit, const UOrthogonalAbilitySystemComponent& Combat);
+	void DrawCentered(const FString& Label, float Y, float Size, FLinearColor Color);
 
+	TWeakObjectPtr<AOrthogonalChaser> Chaser;
+	bool bChaserDefeated = false;
 	TArray<TWeakObjectPtr<UOrthogonalAbilitySystemComponent>> Targets;
 	TArray<FDamageNumber> DamageNumbers;
 };

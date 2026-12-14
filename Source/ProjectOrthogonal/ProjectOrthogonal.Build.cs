@@ -8,6 +8,7 @@ public class ProjectOrthogonal : ModuleRules
 	public ProjectOrthogonal(ReadOnlyTargetRules Target) : base(Target)
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
+		PrivateDependencyModuleNames.Add("SlateCore");
 
 		PublicDependencyModuleNames.AddRange(new string[]
 		{

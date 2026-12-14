@@ -43,11 +43,13 @@ class PROJECTORTHOGONAL_API UOrthogonalAbilitySystemComponent : public UAbilityS
 	GENERATED_BODY()
 
 public:
-	void InitializeCombatant(float StartingHealth, float StartingAttack);
+	void InitializeCombatant(float StartingHealth, float StartingAttack, float HitProtectionSeconds = 0.f);
 	FOrthogonalAttack CaptureAttack(AActor& Causer) const;
 	void ReceiveHit(const FOrthogonalAttack& Attack, const FHitResult& Hit);
 
 	const UOrthogonalAttributeSet& GetStats() const { return *Stats; }
+	bool IsDead() const { return LifeState == ELifeState::Dead; }
+	bool IsProtected() const;
 
 	FOrthogonalCombatEvent OnHit;
 	FOrthogonalCombatEvent OnDamageReceived;
@@ -60,4 +62,6 @@ private:
 
 	enum class ELifeState : uint8 { Alive, PendingDeath, Dead };
 	ELifeState LifeState = ELifeState::Alive;
+	float ProtectionDuration = 0.f;
+	double ProtectedUntil = 0.;
 };

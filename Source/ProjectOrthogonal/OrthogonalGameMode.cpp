@@ -1,12 +1,16 @@
 #include "OrthogonalGameMode.h"
 
 #include "OrthogonalCharacter.h"
+#include "OrthogonalChaser.h"
 #include "OrthogonalAbilitySystemComponent.h"
 #include "OrthogonalAttributeSet.h"
 #include "OrthogonalTrainingTarget.h"
+#include "CanvasItem.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
+#include "Engine/Font.h"
 #include "EngineUtils.h"
+#include "Fonts/SlateFontInfo.h"
 #include "GameFramework/PlayerController.h"
 
 AOrthogonalGameMode::AOrthogonalGameMode()
@@ -25,16 +29,31 @@ void AOrthogonalHUD::BeginPlay()
 		Targets.Add(ASC);
 		ASC->OnDamageReceived.AddUObject(this, &AOrthogonalHUD::ShowDamage);
 	}
+	if (auto* Player = Cast<AOrthogonalCharacter>(PlayerOwner->GetPawn()))
+	{
+		Player->GetCombat()->OnDamageReceived.AddUObject(this, &AOrthogonalHUD::ShowDamage);
+	}
+	TActorIterator<AOrthogonalChaser> Enemy(GetWorld());
+	if (Enemy)
+	{
+		Chaser = *Enemy;
+		auto* ASC = CastChecked<UOrthogonalAbilitySystemComponent>(Enemy->GetAbilitySystemComponent());
+		Targets.Add(ASC);
+		ASC->OnDamageReceived.AddUObject(this, &AOrthogonalHUD::ShowDamage);
+		ASC->OnDeath.AddWeakLambda(this, [this](const FOrthogonalHit&) { bChaserDefeated = true; });
+	}
 }
 
 void AOrthogonalHUD::ShowDamage(const FOrthogonalHit& Hit)
 {
 	// Keep the world position so the last number outlives the defeated target.
-	DamageNumbers.Add({ Hit.Target->GetActorLocation() + FVector(0, 70, 170),
-		GetWorld()->GetTimeSeconds(), FString::FromInt(FMath::RoundToInt(Hit.HealthLost)) });
+	const bool bPlayer = Hit.Target.Get() == PlayerOwner->GetPawn();
+	const float Height = Hit.Target->IsA<AOrthogonalTrainingTarget>() ? 170.f : 80.f;
+	DamageNumbers.Add({ Hit.Target->GetActorLocation() + FVector(0, bPlayer ? -75 : 70, Height),
+		GetWorld()->GetTimeSeconds(), FString::FromInt(FMath::RoundToInt(Hit.HealthLost) * (bPlayer ? -1 : 1)), bPlayer });
 }
 
-void AOrthogonalHUD::DrawTrainingFeedback(float Unit)
+void AOrthogonalHUD::DrawCombatFeedback(float Unit)
 {
 	const FLinearColor Ink(.005f, .012f, .021f, .95f);
 	UFont* Font = GEngine->GetMediumFont();
@@ -46,13 +65,15 @@ void AOrthogonalHUD::DrawTrainingFeedback(float Unit)
 			continue;
 		}
 		const UOrthogonalAttributeSet& Stats = ASC->GetStats();
-		const FVector Top = Project(ASC->GetOwner()->GetActorLocation() + FVector(0, 0, 260));
-		const float Width = 92.f * Unit;
+		const bool bEnemy = ASC->GetOwner() == Chaser.Get();
+		const FVector Top = Project(ASC->GetOwner()->GetActorLocation() + FVector(0, 0, bEnemy ? 125 : 260));
+		const float Width = (bEnemy ? 72.f : 92.f) * Unit;
 		const float Left = Top.X - Width * .5f;
 		const float Y = Top.Y - 9.f * Unit;
 		DrawRect(Ink, Left - 2 * Unit, Y - 2 * Unit, Width + 4 * Unit, 10 * Unit);
 		DrawRect(FLinearColor(.11f, .15f, .18f), Left, Y, Width, 6 * Unit);
-		DrawRect(FLinearColor(1.f, .48f, .06f), Left, Y, Width * Stats.GetHealth() / Stats.GetMaxHealth(), 6 * Unit);
+		const FLinearColor Fill = bEnemy ? FLinearColor(1.f, .07f, .045f) : FLinearColor(1.f, .48f, .06f);
+		DrawRect(Fill, Left, Y, Width * Stats.GetHealth() / Stats.GetMaxHealth(), 6 * Unit);
 		const FString Label = FString::Printf(TEXT("%.0f / %.0f"), Stats.GetHealth(), Stats.GetMaxHealth());
 		float W, H;
 		GetTextSize(Label, W, H, Font, Unit);
@@ -68,10 +89,54 @@ void AOrthogonalHUD::DrawTrainingFeedback(float Unit)
 		const float T = (Now - Number.StartTime) / Lifetime;
 		const float Alpha = FMath::Min(1.f, (1.f - T) * 3.f);
 		const FVector Screen = Project(Number.Location);
-		const float X = Screen.X + (5 + 18 * T) * Unit;
+		const float X = Screen.X + (Number.bPlayer ? -22 - 18 * T : 5 + 18 * T) * Unit;
 		const float Y = Screen.Y - (12 + 94 * T) * Unit;
 		DrawText(Number.Text, FLinearColor(0, 0, 0, Alpha), X + Unit, Y + 2 * Unit, Font, 1.45f * Unit);
-		DrawText(Number.Text, FLinearColor(1.f, .84f, .49f, Alpha), X, Y, Font, 1.45f * Unit);
+		const FLinearColor Color = Number.bPlayer ? FLinearColor(1.f, .12f, .09f, Alpha) : FLinearColor(1.f, .84f, .49f, Alpha);
+		DrawText(Number.Text, Color, X, Y, Font, 1.45f * Unit);
+	}
+}
+
+void AOrthogonalHUD::DrawCentered(const FString& Label, float Y, float Size, FLinearColor Color)
+{
+	FSlateFontInfo Font = GEngine->GetLargeFont()->GetLegacySlateFontInfo();
+	Font.Size = FMath::RoundToFloat(Size);
+	FCanvasTextItem Text(FVector2D(Canvas->SizeX * .5f, Y), FText::FromString(Label), Font, Color);
+	Text.bCentreX = true;
+	Text.bCentreY = true;
+	Canvas->DrawItem(Text);
+}
+
+void AOrthogonalHUD::DrawPlayerStatus(float Unit, const UOrthogonalAbilitySystemComponent& Combat)
+{
+	const UOrthogonalAttributeSet& Stats = Combat.GetStats();
+	const FLinearColor Ink(.004f, .011f, .022f, .94f);
+	const FLinearColor Cyan(.11f, .87f, 1.f);
+	const FLinearColor Red(1.f, .09f, .06f);
+	if (Combat.IsDead())
+	{
+		const float Mid = Canvas->SizeY * .5f;
+		DrawRect(FLinearColor(.002f, .006f, .012f, .64f), 0, 0, Canvas->SizeX, Canvas->SizeY);
+		DrawRect(Ink, 0, Mid - 66 * Unit, Canvas->SizeX, 132 * Unit);
+		DrawCentered(TEXT("挑战失败"), Mid - 19 * Unit, 26 * Unit, FLinearColor::White);
+		DrawCentered(TEXT("按 R 重新挑战"), Mid + 28 * Unit, 15 * Unit, Cyan);
+		return;
+	}
+	const float X = Unit * 22.f;
+	const float Y = Canvas->SizeY - Unit * 52.f;
+	DrawRect(Ink, X, Y, 228 * Unit, 33 * Unit);
+	DrawRect(Cyan, X + 10 * Unit, Y + 14 * Unit, 14 * Unit, 5 * Unit);
+	DrawRect(Cyan, X + 14.5f * Unit, Y + 9.5f * Unit, 5 * Unit, 14 * Unit);
+	const float Fraction = Stats.GetHealth() / Stats.GetMaxHealth();
+	DrawRect(FLinearColor(.075f, .12f, .16f), X + 32 * Unit, Y + 11 * Unit, 114 * Unit, 11 * Unit);
+	DrawRect(Fraction <= .3f ? Red : Cyan, X + 32 * Unit, Y + 11 * Unit, 114 * Unit * Fraction, 11 * Unit);
+	const FString Health = FString::Printf(TEXT("%.0f / %.0f"), Stats.GetHealth(), Stats.GetMaxHealth());
+	DrawText(Health, FLinearColor::White, X + 155 * Unit, Y + 7 * Unit, GEngine->GetMediumFont(), 1.1f * Unit);
+
+	if (bChaserDefeated)
+	{
+		DrawRect(Ink, Canvas->SizeX * .5f - 124 * Unit, Y, 248 * Unit, 33 * Unit);
+		DrawCentered(TEXT("追击者已击破    按 R 再战"), Y + 16.f * Unit, 12 * Unit, FLinearColor::White);
 	}
 }
 
@@ -79,7 +144,15 @@ void AOrthogonalHUD::DrawHUD()
 {
 	Super::DrawHUD();
 	const float Unit = FMath::Clamp(Canvas->SizeY / 900.f, .85f, 2.5f);
-	DrawTrainingFeedback(Unit);
+	if (const auto* Player = Cast<AOrthogonalCharacter>(PlayerOwner->GetPawn()))
+	{
+		DrawPlayerStatus(Unit, *Player->GetCombat());
+		if (Player->GetCombat()->IsDead())
+		{
+			return;
+		}
+	}
+	DrawCombatFeedback(Unit);
 	float X, Y;
 	if (!PlayerOwner->GetMousePosition(X, Y))
 	{

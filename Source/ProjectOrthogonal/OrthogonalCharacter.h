@@ -7,6 +7,7 @@
 
 class AOrthogonalBolt;
 class UOrthogonalAbilitySystemComponent;
+class UOrthogonalGroundRing;
 class UInputAction;
 class UInputMappingContext;
 class USoundBase;
@@ -20,6 +21,7 @@ class PROJECTORTHOGONAL_API AOrthogonalCharacter : public ACharacter, public IAb
 
 public:
 	AOrthogonalCharacter();
+	UOrthogonalAbilitySystemComponent* GetCombat() const { return AbilitySystem; }
 	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
 	virtual void CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult) override;
 	virtual void Tick(float DeltaSeconds) override;
@@ -33,12 +35,20 @@ private:
 	void SetFiring(const FInputActionValue& Value);
 	void AimAtCursor(APlayerController& Player);
 	void Shoot();
+	void HandleDeath();
+	void Retry();
 
 	UPROPERTY(VisibleAnywhere, Category="Combat")
 	TObjectPtr<UOrthogonalAbilitySystemComponent> AbilitySystem;
 
 	UPROPERTY(EditDefaultsOnly, Category="Combat", meta=(ClampMin="0"))
 	float BaseAttackPower = 15.f;
+
+	UPROPERTY(EditDefaultsOnly, Category="Combat", meta=(ClampMin="0", Units="s"))
+	float HitProtectionSeconds = .6f;
+
+	UPROPERTY()
+	TObjectPtr<UOrthogonalGroundRing> ProtectionRing;
 
 	UPROPERTY(VisibleAnywhere, Category="Combat")
 	TObjectPtr<UStaticMeshComponent> FocusOrb;
@@ -60,6 +70,9 @@ private:
 
 	UPROPERTY(EditDefaultsOnly, Category="Input")
 	TObjectPtr<UInputAction> FireAction;
+
+	UPROPERTY(EditDefaultsOnly, Category="Input")
+	TObjectPtr<UInputAction> RetryAction;
 
 	float TimeUntilShot = 0.f;
 	bool bFiring = false;
