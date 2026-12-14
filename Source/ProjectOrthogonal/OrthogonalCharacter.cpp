@@ -4,6 +4,7 @@
 #include "OrthogonalAbilitySystemComponent.h"
 #include "OrthogonalGroundRing.h"
 #include "OrthogonalHitDetection.h"
+#include "OrthogonalInventoryComponent.h"
 #include "Animation/AnimInstance.h"
 #include "Camera/CameraTypes.h"
 #include "Components/CapsuleComponent.h"
@@ -29,6 +30,7 @@ AOrthogonalCharacter::AOrthogonalCharacter()
 {
 	PrimaryActorTick.bCanEverTick = true;
 	AbilitySystem = CreateDefaultSubobject<UOrthogonalAbilitySystemComponent>(TEXT("AbilitySystem"));
+	Inventory = CreateDefaultSubobject<UOrthogonalInventoryComponent>(TEXT("Inventory"));
 	bUseControllerRotationYaw = false;
 	GetCapsuleComponent()->InitCapsuleSize(40.f, 96.f);
 	auto* Hurtbox = CreateDefaultSubobject<UOrthogonalHurtboxComponent>(TEXT("Hurtbox"));

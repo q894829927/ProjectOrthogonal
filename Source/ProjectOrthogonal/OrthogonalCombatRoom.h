@@ -10,6 +10,7 @@ class UOrthogonalRangerData;
 class AOrthogonalChaser;
 class UOrthogonalChaserData;
 class UOrthogonalGroundRing;
+class UOrthogonalItemDefinition;
 struct FOrthogonalHit;
 
 UENUM(BlueprintType)
@@ -30,6 +31,10 @@ public:
 	virtual void Tick(float DeltaSeconds) override;
 	void Start(AOrthogonalCharacter* Player);
 	void RegisterHostileBolt(AOrthogonalBolt& Bolt);
+	const TArray<TObjectPtr<UOrthogonalItemDefinition>>& GetItemPool() const { return ItemPool; }
+#if WITH_EDITOR
+	virtual EDataValidationResult IsDataValid(FDataValidationContext& Context) const override;
+#endif
 
 	UFUNCTION(BlueprintPure, Category="Encounter")
 	EOrthogonalRoomPhase GetPhase() const { return Phase; }
@@ -57,6 +62,9 @@ private:
 	void HandleEnemyDeath(const FOrthogonalHit& Hit);
 	void HandlePlayerDeath(const FOrthogonalHit& Hit);
 	void ClearHostileBolts();
+
+	UPROPERTY(EditInstanceOnly, Category="Encounter")
+	TArray<TObjectPtr<UOrthogonalItemDefinition>> ItemPool;
 
 	UPROPERTY(EditInstanceOnly, Category="Encounter", meta=(ExactClass))
 	TObjectPtr<UOrthogonalChaserData> ChaserData;

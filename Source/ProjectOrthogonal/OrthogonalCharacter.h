@@ -9,6 +9,7 @@
 class AOrthogonalBolt;
 class UOrthogonalAbilitySystemComponent;
 class UOrthogonalGroundRing;
+class UOrthogonalInventoryComponent;
 class UInputAction;
 class UInputMappingContext;
 class USoundBase;
@@ -23,6 +24,8 @@ class PROJECTORTHOGONAL_API AOrthogonalCharacter : public ACharacter, public IAb
 public:
 	AOrthogonalCharacter();
 	UOrthogonalAbilitySystemComponent* GetCombat() const { return AbilitySystem; }
+	UOrthogonalInventoryComponent* GetInventory() const { return Inventory; }
+	float GetShotInterval() const { return ShotInterval; }
 	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
 	virtual void CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult) override;
 	virtual void Tick(float DeltaSeconds) override;
@@ -42,6 +45,9 @@ private:
 
 	UPROPERTY(VisibleAnywhere, Category="Combat")
 	TObjectPtr<UOrthogonalAbilitySystemComponent> AbilitySystem;
+
+	UPROPERTY(VisibleAnywhere, Category="Combat")
+	TObjectPtr<UOrthogonalInventoryComponent> Inventory;
 
 	UPROPERTY(EditDefaultsOnly, Category="Combat", meta=(ClampMin="0"))
 	float BaseAttackPower = 15.f;

@@ -6,10 +6,14 @@
 #include "OrthogonalChaser.h"
 #include "OrthogonalChaserData.h"
 #include "OrthogonalGroundRing.h"
+#include "OrthogonalItemDefinition.h"
 #include "OrthogonalRanger.h"
 #include "Components/CapsuleComponent.h"
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
+#if WITH_EDITOR
+#include "Misc/DataValidation.h"
+#endif
 
 namespace
 {
@@ -30,6 +34,20 @@ AOrthogonalCombatRoom::AOrthogonalCombatRoom()
 		{-450, -150, 0}, {-130, -830, 0}, {100, 840, 0}, {10, 275, 0}
 	};
 }
+
+#if WITH_EDITOR
+EDataValidationResult AOrthogonalCombatRoom::IsDataValid(FDataValidationContext& Context) const
+{
+	const EDataValidationResult Base = Super::IsDataValid(Context);
+	FString Error;
+	if (!UOrthogonalItemDefinition::ValidatePool(ItemPool, Error))
+	{
+		Context.AddError(FText::FromString(Error));
+		return EDataValidationResult::Invalid;
+	}
+	return Base == EDataValidationResult::Invalid ? Base : EDataValidationResult::Valid;
+}
+#endif
 
 void AOrthogonalCombatRoom::BeginPlay()
 {

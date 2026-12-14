@@ -14,7 +14,24 @@ UE 5.9 斜俯视 3D 动作肉鸽。按 `Alt + P` 开始四波挑战。用 WASD �
 
 ## 当前设计
 
-**下一版技术方案**　[v0.0.0.8 被动道具系统架构](Orthogonal-道具系统技术架构-v0.0.0.8.md)以 v0.0.0.7 的 GAS 和练习场为基础，说明五件验证道具、穿透与弹射、分裂继承、波间三选一和验收场景。当前为设计稿。
+**[v0.0.0.8 被动道具系统](Orthogonal-道具系统技术架构-v0.0.0.8.md)**　第一步已实现[五件道具](../Content/Combat/Items)、玩家库存和攻击方案预览。实际射击仍为基础单发，波间选择尚未接入。
+
+### 在练习场预览构筑
+
+按 `Alt + P` 进入试玩，按键盘上 `Esc` 下方的波浪号键打开控制台，逐条执行以下命令。在输出日志中查看结果。
+
+```text
+Orthogonal.Items list
+Orthogonal.Items add Multishot
+Orthogonal.Items add Pierce 2
+Orthogonal.Items show
+Orthogonal.Items remove Pierce 1
+Orthogonal.Items clear
+```
+
+在 `show` 这一步，基础攻击力为 15 时应预览到 3 枚弹体，每枚 10.5 点伤害、额外穿透 2 个目标。移走一份后剩 1 次穿透。`clear` 重置库存和展示顺序，`R` 重新开局。也可以尝试 `Ricochet`、`Split`、`Shockwave`。调试命令仅用于开发，不发放获得收益。
+
+### 玩法设计文档
 
 | 文档 | 适合查什么 | 阅读版 | 可编辑版 |
 | --- | --- | --- | --- |
